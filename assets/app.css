@@ -232,8 +232,8 @@ textarea.input { min-height: 160px; line-height: 1.6; }
 .cell.table.entered small { color: var(--green); font-weight: 700; }
 .cell.sel { background: var(--green); border-color: var(--green); color: #fff; }
 .cell .badge {
-  position: absolute; top: 3px; left: 4px; font-family: var(--num); font-size: 13px; font-weight: 700;
-  background: #fff; color: var(--green-deep); border-radius: 6px; padding: 0 5px; line-height: 1.4;
+  font-family: var(--num); font-size: 12px; font-weight: 700; line-height: 1.2;
+  background: #fff; color: var(--green-deep); border-radius: 5px; padding: 0 5px; margin-bottom: 1px;
 }
 .cell.played { opacity: .5; }
 .link-row { display: flex; justify-content: center; gap: 8px; flex: none; margin-top: 8px; flex-wrap: wrap; }
