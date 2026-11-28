@@ -1,10 +1,22 @@
 """お試しモードでの通し操作テスト（スマホ画面サイズ）。
 使い方: python3 -m http.server 8123 を起動した状態で python3 tests/e2e.py [出力先ディレクトリ]
 """
-import sys, os, re
+import sys, os, re, json, time, urllib.request
 from playwright.sync_api import sync_playwright, expect
 
 BASE = os.environ.get("BASE", "http://localhost:8123/")
+LIVE = os.environ.get("LIVE") == "1"   # 本番（Supabase）に対して実行するとき
+TNAME = f"自動テスト {time.strftime('%m%d-%H%M%S')}" if LIVE else "テスト月例大会"
+ADMIN = "secret-pass"
+created = {}
+
+def rpc(fn, args):
+    cfg = open(os.path.join(os.path.dirname(__file__), "..", "src", "config.js"), encoding="utf-8").read()
+    url = re.search(r"SUPABASE_URL = '([^']*)'", cfg).group(1)
+    key = re.search(r"SUPABASE_KEY = '([^']*)'", cfg).group(1)
+    req = urllib.request.Request(f"{url}/rest/v1/rpc/{fn}", data=json.dumps(args).encode(),
+                                 headers={"apikey": key, "Content-Type": "application/json"}, method="POST")
+    return urllib.request.urlopen(req, timeout=20).read()
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/shots"
 os.makedirs(OUT, exist_ok=True)
 errors = []
@@ -62,8 +74,8 @@ with sync_playwright() as p:
 
     # 大会作成
     page.get_by_role("link", name="大会を作成する").click()
-    page.get_by_placeholder("例：第5回 月例麻雀大会").fill("テスト月例大会")
-    page.get_by_placeholder("4文字以上").fill("secret-pass")
+    page.get_by_placeholder("例：第5回 月例麻雀大会").fill(TNAME)
+    page.get_by_placeholder("4文字以上").fill(ADMIN)
     shot(page, "02_create")
     page.get_by_role("button", name="大会を作成する").click()
     try:
@@ -79,6 +91,7 @@ with sync_playwright() as p:
     shot(page, "03_setup")
     invite = page.locator(".invite-url").inner_text()
     assert "#/t/" in invite and "?k=" in invite, invite
+    created["tid"] = invite.split("#/t/")[1].split("?")[0]
     page.get_by_role("link", name="順位表へ進む").click()
 
     # 対局入力
@@ -179,14 +192,15 @@ with sync_playwright() as p:
     ctx2 = b.new_context(viewport={"width": 375, "height": 740}, device_scale_factor=2, is_mobile=True, has_touch=True)
     ctx2.route(re.compile(r"fonts\.(googleapis|gstatic)\.com"), lambda r: r.abort())
     # お試しモードは端末内保存のため、同じストレージを引き継いでから招待URLを開く
-    state = ctx.storage_state()
-    ls = [o for o in state["origins"]][0]["localStorage"]
-    demo = next(i["value"] for i in ls if i["name"] == "mj-demo-db-v1")
     p2 = ctx2.new_page()
     p2.on("pageerror", lambda e: errors.append("p2: " + str(e)))
-    p2.goto(BASE)
-    p2.evaluate("v => localStorage.setItem('mj-demo-db-v1', v)", demo)
-    p2.goto(invite.replace("http://localhost:8123/", BASE))
+    if not LIVE:
+        state = ctx.storage_state()
+        ls = [o for o in state["origins"]][0]["localStorage"]
+        demo = next(i["value"] for i in ls if i["name"] == "mj-demo-db-v1")
+        p2.goto(BASE)
+        p2.evaluate("v => localStorage.setItem('mj-demo-db-v1', v)", demo)
+    p2.goto(invite)
     p2.wait_for_selector("text=あなたの名前を選んでください")
     p2.locator("input[type=search]").fill("佐藤")
     shot(p2, "14_who")
@@ -208,6 +222,10 @@ with sync_playwright() as p:
     shot(p2, "17_wrong_code")
 
     b.close()
+
+if LIVE and created.get("tid"):
+    rpc("admin_delete_tournament", {"p_tid": created["tid"], "p_pass": ADMIN})
+    print("cleaned up", created["tid"])
 
 if errors:
     print("ERRORS:")

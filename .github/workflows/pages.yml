@@ -25,6 +25,7 @@ jobs:
           mkdir -p _site
           cp -r index.html manifest.webmanifest assets src _site/
           touch _site/.nojekyll
+          git rev-parse HEAD > _site/version.txt
       - name: Publish to gh-pages branch
         run: |
           cd _site
@@ -34,3 +35,47 @@ jobs:
           git add -A
           git commit -q -m "Deploy ${GITHUB_SHA::7}"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+  e2e-live:
+    # 公開されたサイトを本番データベースにつないで通しテスト（テスト用の大会は最後に削除）
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Skip if Supabase is not configured
+        id: chk
+        run: grep -q "SUPABASE_URL = 'https" src/config.js || echo "skip=1" >> $GITHUB_OUTPUT
+      - name: Wait for GitHub Pages to update
+        if: steps.chk.outputs.skip != '1'
+        run: |
+          want=$(git rev-parse HEAD)
+          for i in $(seq 1 40); do
+            got=$(curl -fsS "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/version.txt?t=$i" || true)
+            [ "$got" = "$want" ] && { echo "live: $got"; exit 0; }
+            sleep 10
+          done
+          echo "Pages did not update in time"; exit 1
+      - uses: actions/setup-python@v5
+        if: steps.chk.outputs.skip != '1'
+        with:
+          python-version: '3.12'
+      - name: Run browser test against the live site
+        if: steps.chk.outputs.skip != '1'
+        env:
+          LIVE: '1'
+        run: |
+          pip install -q playwright==1.49.1
+          mkdir -p shots
+          BASE="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" python tests/e2e.py shots 2>&1 | tee shots/result.txt
+          exit ${PIPESTATUS[0]}
+      - name: Save screenshots to test-results branch
+        if: always() && steps.chk.outputs.skip != '1'
+        run: |
+          mkdir -p shots && cd shots
+          echo "$(date -u +%FT%TZ) ${{ job.status }} $(git -C .. rev-parse --short HEAD)" > status.txt
+          git init -q -b test-results
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -q -m "E2E results"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" test-results

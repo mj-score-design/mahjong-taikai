@@ -118,6 +118,7 @@ export function MenuView(root, lv) {
       lv.isAdmin
         ? h('div', { class: 'menu-list' },
           h('button', { onclick: openSettings }, h('span', { class: 'grow' }, '大会設定・ルールを変更'), '›'),
+          h('button', { onclick: deleteTournament }, h('span', { class: 'grow', style: { color: 'var(--danger)' } }, '大会を削除')),
           h('button', { onclick: () => { lv.setAdmin(null); toast('ログアウトしました'); render(); } }, h('span', { class: 'grow' }, '主催者ログアウト')))
         : h('div', { class: 'menu-list' },
           h('button', { onclick: async () => { if (await ensureAdmin(lv)) render(); } }, h('span', { class: 'grow' }, '主催者ログイン'), h('span', { class: 'muted small' }, '修正・削除をする'))),
@@ -185,6 +186,24 @@ export function MenuView(root, lv) {
     h('label', { class: 'field' }, h('span', null, '新しい主催者パスフレーズ（4文字以上）'), newPass),
     h('button', { class: 'btn primary block', type: 'submit' }, '保存する'),
     ));
+  }
+
+  async function deleteTournament() {
+    const name = lv.state.tournament.name;
+    const typed = await promptSheet({
+      title: '大会を削除',
+      label: `確認のため大会名「${name}」を入力してください`,
+      ok: '完全に削除する',
+      hint: '名簿・対局・チップのすべてが消え、元に戻せません。',
+    });
+    if (typed === null) return;
+    if (typed.trim() !== name) { toast('大会名が一致しないため、削除しませんでした'); return; }
+    try {
+      await api.adminDeleteTournament(lv.tid, lv.adminPass);
+      sessions.remove(lv.tid);
+      toast('大会を削除しました');
+      go('/');
+    } catch (e) { toastError(e); }
   }
 
   function downloadCsv() {

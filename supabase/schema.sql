@@ -502,6 +502,17 @@ begin
   perform private.bump(p_tid);
 end $$;
 
+create or replace function public.admin_delete_tournament(p_tid text, p_pass text) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  perform private.check_admin(p_tid, p_pass);
+  delete from public.game_results r using public.games g where r.game_id = g.id and g.tournament_id = p_tid;
+  delete from public.games where tournament_id = p_tid;
+  delete from public.chips where tournament_id = p_tid;
+  delete from public.players where tournament_id = p_tid;
+  delete from public.tournaments where id = p_tid;
+end $$;
+
 -- ---------------------------------------------------------------------
 -- 権限：ブラウザ（anon）には公開関数の実行だけを許可
 -- ---------------------------------------------------------------------
@@ -521,7 +532,8 @@ revoke all on function
   public.admin_delete_chip(text, text, uuid),
   public.admin_rename_player(text, text, uuid, text),
   public.admin_delete_player(text, text, uuid),
-  public.admin_update_tournament(text, text, text, date, jsonb, text, text)
+  public.admin_update_tournament(text, text, text, date, jsonb, text, text),
+  public.admin_delete_tournament(text, text)
 from public;
 
 grant execute on function
@@ -538,7 +550,8 @@ grant execute on function
   public.admin_delete_chip(text, text, uuid),
   public.admin_rename_player(text, text, uuid, text),
   public.admin_delete_player(text, text, uuid),
-  public.admin_update_tournament(text, text, text, date, jsonb, text, text)
+  public.admin_update_tournament(text, text, text, date, jsonb, text, text),
+  public.admin_delete_tournament(text, text)
 to anon, authenticated;
 
 -- 完了の目印（SQL Editor の結果欄に表示されます）

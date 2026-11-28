@@ -53,6 +53,7 @@ export const api = {
   adminRenamePlayer: (tid, pass, playerId, name) =>
     rpc('admin_rename_player', { p_tid: tid, p_pass: pass, p_player_id: playerId, p_name: name }),
   adminDeletePlayer: (tid, pass, playerId) => rpc('admin_delete_player', { p_tid: tid, p_pass: pass, p_player_id: playerId }),
+  adminDeleteTournament: (tid, pass) => rpc('admin_delete_tournament', { p_tid: tid, p_pass: pass }),
   adminUpdateTournament: (tid, pass, { name, heldOn, rules, newCode = null, newAdminPass = null }) =>
     rpc('admin_update_tournament', {
       p_tid: tid, p_pass: pass, p_name: name, p_held_on: heldOn || null, p_rules: rules,

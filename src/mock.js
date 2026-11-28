@@ -184,6 +184,10 @@ const fns = {
     t.players = t.players.filter((p) => p.id !== p_player_id);
     bump(t);
   },
+  admin_delete_tournament(db, { p_tid, p_pass }) {
+    checkAdmin(db, p_tid, p_pass);
+    delete db.tournaments[p_tid];
+  },
   admin_update_tournament(db, { p_tid, p_pass, p_name, p_held_on, p_rules, p_new_code, p_new_admin_pass }) {
     const t = checkAdmin(db, p_tid, p_pass);
     const rules = validateRules(p_rules);

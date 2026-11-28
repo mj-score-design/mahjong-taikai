@@ -154,5 +154,11 @@ do $$ begin
   if public.ping() < 1 then raise exception 'ping'; end if;
 end $$;
 
+select pg_temp.expect_error(format('select public.admin_delete_tournament(%L, %L)', (select v from _t where k='tid'), 'bad'), 'パスフレーズ');
+do $$ begin
+  perform public.admin_delete_tournament((select v from _t where k='tid'), 'admin-pass');
+end $$;
+select pg_temp.expect_error(format('select public.get_state(%L, %L)', (select v from _t where k='tid'), '5678'), '見つかりません');
+
 reset role;
 select 'all assertions ok' as result;
