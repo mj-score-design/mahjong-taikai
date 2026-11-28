@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright, expect
 BASE = os.environ.get("BASE", "http://localhost:8123/")
 LIVE = os.environ.get("LIVE") == "1"   # 本番（Supabase）に対して実行するとき
 TNAME = f"自動テスト {time.strftime('%m%d-%H%M%S')}" if LIVE else "テスト月例大会"
-ADMIN = "secret-pass"
+ADMIN = "secret-pass-2026"
 created = {}
 
 def rpc(fn, args):
@@ -75,7 +75,7 @@ with sync_playwright() as p:
     # 大会作成
     page.get_by_role("link", name="大会を作成する").click()
     page.get_by_placeholder("例：第5回 月例麻雀大会").fill(TNAME)
-    page.get_by_placeholder("4文字以上").fill(ADMIN)
+    page.get_by_placeholder("8文字以上").fill(ADMIN)
     shot(page, "02_create")
     page.get_by_role("button", name="大会を作成する").click()
     try:

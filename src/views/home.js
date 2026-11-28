@@ -41,7 +41,7 @@ export function CreateView(root) {
   const name = h('input', { class: 'input', placeholder: '例：第5回 月例麻雀大会', maxlength: 100, required: true });
   const date = h('input', { class: 'input', type: 'date', value: iso });
   const rules = rulesForm();
-  const admin = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', minlength: 4, placeholder: '4文字以上' });
+  const admin = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', minlength: 8, placeholder: '8文字以上' });
   const showAdmin = h('input', { type: 'checkbox', onchange: () => { admin.type = showAdmin.checked ? 'text' : 'password'; } });
   const code = h('input', { class: 'input', value: randomCode(), autocomplete: 'off' });
   const btn = h('button', { class: 'btn primary block', type: 'submit' }, '大会を作成する');
@@ -51,7 +51,7 @@ export function CreateView(root) {
     try {
       const r = rules.value();
       if (!name.value.trim()) throw new Error('大会名を入力してください');
-      if (admin.value.length < 4) throw new Error('主催者パスフレーズは4文字以上にしてください');
+      if (admin.value.length < 8) throw new Error('主催者パスフレーズは8文字以上にしてください');
       btn.disabled = true;
       const id = await api.createTournament({ name: name.value, heldOn: date.value, rules: r, adminPass: admin.value, code: code.value.trim() });
       sessions.set(id, { code: code.value.trim(), adminPass: admin.value, skipMe: true });
@@ -73,7 +73,7 @@ export function CreateView(root) {
     h('div', { class: 'section stack' },
       h('label', { class: 'field' }, h('span', null, '主催者パスフレーズ'), admin),
       h('label', { class: 'toggle' }, showAdmin, '表示する'),
-      h('p', { class: 'hint' }, '対局結果の修正・削除や名簿の削除に使います。参加者には教えないでください。忘れると再設定できません。'),
+      h('p', { class: 'hint' }, '対局結果の修正・削除や名簿の削除に使います。8文字以上で、誕生日や単語そのままは避けてください。参加者には教えないでください。忘れると再設定できません。'),
       h('label', { class: 'field' }, h('span', null, '参加者用の合言葉'), code),
       h('p', { class: 'hint' }, '招待URLに含まれるので、参加者が入力する必要はほとんどありません。'),
     ),

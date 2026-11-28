@@ -25,7 +25,7 @@ function randomId(n) {
   for (let i = 0; i < n; i++) s += a[Math.floor(Math.random() * 32)];
   return s;
 }
-const squash = (s) => String(s ?? '').trim().replace(/\s+/g, ' ');
+const squash = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim();
 
 function validateRules(r) {
   if (!r || typeof r !== 'object') fail('ルール設定が不正です');
@@ -78,7 +78,7 @@ const fns = {
   create_tournament(db, { p_name, p_held_on, p_rules, p_admin_pass, p_code }) {
     const rules = validateRules(p_rules);
     if (!squash(p_name)) fail('大会名を入力してください');
-    if ((p_admin_pass ?? '').length < 4) fail('主催者パスフレーズは4文字以上にしてください');
+    if ((p_admin_pass ?? '').length < 8) fail('主催者パスフレーズは8文字以上にしてください');
     if (!String(p_code ?? '').trim()) fail('参加者用の合言葉を入力してください');
     if (String(p_code).trim() === p_admin_pass) fail('合言葉と主催者パスフレーズは別のものにしてください');
     const id = randomId(10);
@@ -198,7 +198,7 @@ const fns = {
     t.rules = rules;
     if (p_new_code && String(p_new_code).trim()) t.code = String(p_new_code).trim();
     if (p_new_admin_pass) {
-      if (p_new_admin_pass.length < 4) fail('主催者パスフレーズは4文字以上にしてください');
+      if (p_new_admin_pass.length < 8) fail('主催者パスフレーズは8文字以上にしてください');
       t.admin = p_new_admin_pass;
     }
     bump(t);

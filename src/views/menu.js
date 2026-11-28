@@ -67,7 +67,12 @@ function rulesSummary(r) {
 
 function csvOf(lv) {
   const rows = computeStandings(lv.state);
-  const esc = (v) => `"${String(v).replace(/"/g, '""')}"`;
+  // 表計算ソフトで数式として実行されないよう、= + - @ で始まる文字列には ' を付ける
+  const esc = (v) => {
+    let t = String(v);
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(t) && !/^[+-]?\d+(\.\d+)?$/.test(t)) t = "'" + t;
+    return `"${t.replace(/"/g, '""')}"`;
+  };
   const lines = [['順位', '名前', '合計pt', '素点ウマオカpt', 'チップ枚数', 'チップpt', '対局数', '平均着順', '1着', '2着', '3着', '4着']];
   for (const s of rows) {
     lines.push([s.rank, s.name, fmtPt(s.total), fmtPt(s.gamePt), s.hasChip ? s.chips : '', s.hasChip ? fmtPt(s.chipPt) : '', s.games, fmtAvgRank(s.avgRank), ...s.ranks]);
@@ -183,7 +188,7 @@ export function MenuView(root, lv) {
     h('h3', null, '合言葉の変更'),
     h('label', { class: 'field' }, h('span', null, '新しい参加者用の合言葉'), newCode),
     h('p', { class: 'hint' }, '変更すると、これまでの招待URLは使えなくなります。'),
-    h('label', { class: 'field' }, h('span', null, '新しい主催者パスフレーズ（4文字以上）'), newPass),
+    h('label', { class: 'field' }, h('span', null, '新しい主催者パスフレーズ（8文字以上）'), newPass),
     h('button', { class: 'btn primary block', type: 'submit' }, '保存する'),
     ));
   }

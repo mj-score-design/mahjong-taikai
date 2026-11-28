@@ -128,6 +128,13 @@ begin
   end if;
 end $$;
 
+create or replace function private.clean_text(t text) returns text
+language sql immutable set search_path = '' as $$
+  select regexp_replace(
+           regexp_replace(coalesce(t, ''), '[[:cntrl:]\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]', '', 'g'),
+           '\s+', ' ', 'g')
+$$;
+
 create or replace function private.bump(p_tid text) returns void
 language sql volatile set search_path = '' as $$
   update public.tournaments set version = version + 1, updated_at = now() where id = p_tid;
@@ -235,8 +242,8 @@ begin
   if char_length(btrim(coalesce(p_name, ''))) = 0 then
     raise exception '大会名を入力してください';
   end if;
-  if char_length(coalesce(p_admin_pass, '')) < 4 then
-    raise exception '主催者パスフレーズは4文字以上にしてください';
+  if char_length(coalesce(p_admin_pass, '')) < 8 then
+    raise exception '主催者パスフレーズは8文字以上にしてください';
   end if;
   if char_length(btrim(coalesce(p_code, ''))) < 1 then
     raise exception '参加者用の合言葉を入力してください';
@@ -253,8 +260,8 @@ begin
     exit when not exists (select 1 from public.tournaments where id = new_id);
   end loop;
   insert into public.tournaments (id, name, held_on, rules, admin_hash, code_hash)
-  values (new_id, btrim(p_name), p_held_on, r,
-          extensions.crypt(p_admin_pass, extensions.gen_salt('bf', 8)),
+  values (new_id, btrim(private.clean_text(p_name)), p_held_on, r,
+          extensions.crypt(p_admin_pass, extensions.gen_salt('bf', 10)),
           private.code_hash(new_id, p_code));
   return new_id;
 end $$;
@@ -306,7 +313,7 @@ declare
 begin
   perform private.check_code(p_tid, p_code);
   foreach nm in array coalesce(p_names, '{}') loop
-    nm := regexp_replace(btrim(nm), '\s+', ' ', 'g');
+    nm := btrim(private.clean_text(nm));
     continue when nm = '';
     if char_length(nm) > 40 then
       raise exception '名前が長すぎます（40文字まで）：%', left(nm, 20);
@@ -338,7 +345,7 @@ begin
     raise exception '対局数の上限に達しました';
   end if;
   insert into public.games (tournament_id, round_label, table_label)
-  values (p_tid, left(btrim(coalesce(p_round, '')), 40), left(btrim(coalesce(p_table, '')), 40))
+  values (p_tid, left(btrim(private.clean_text(p_round)), 40), left(btrim(private.clean_text(p_table)), 40))
   returning id into gid;
   perform private.save_results(p_tid, gid, p_results);
   perform private.bump(p_tid);
@@ -413,8 +420,8 @@ language plpgsql volatile security definer set search_path = '' as $$
 begin
   perform private.check_admin(p_tid, p_pass);
   update public.games
-     set round_label = left(btrim(coalesce(p_round, '')), 40),
-         table_label = left(btrim(coalesce(p_table, '')), 40),
+     set round_label = left(btrim(private.clean_text(p_round)), 40),
+         table_label = left(btrim(private.clean_text(p_table)), 40),
          updated_at = now()
    where id = p_game_id and tournament_id = p_tid;
   if not found then
@@ -442,7 +449,7 @@ end $$;
 
 create or replace function public.admin_rename_player(p_tid text, p_pass text, p_player_id uuid, p_name text) returns void
 language plpgsql volatile security definer set search_path = '' as $$
-declare nm text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
+declare nm text := btrim(private.clean_text(p_name));
 begin
   perform private.check_admin(p_tid, p_pass);
   if nm = '' or char_length(nm) > 40 then
@@ -486,17 +493,17 @@ begin
     raise exception '対局が登録された後は持ち点（原点）を変更できません';
   end if;
   update public.tournaments
-     set name = btrim(p_name), held_on = p_held_on, rules = r
+     set name = btrim(private.clean_text(p_name)), held_on = p_held_on, rules = r
    where id = p_tid;
   if p_new_code is not null and btrim(p_new_code) <> '' then
     update public.tournaments set code_hash = private.code_hash(p_tid, p_new_code) where id = p_tid;
   end if;
   if p_new_admin_pass is not null and p_new_admin_pass <> '' then
-    if char_length(p_new_admin_pass) < 4 then
-      raise exception '主催者パスフレーズは4文字以上にしてください';
+    if char_length(p_new_admin_pass) < 8 then
+      raise exception '主催者パスフレーズは8文字以上にしてください';
     end if;
     update public.tournaments
-       set admin_hash = extensions.crypt(p_new_admin_pass, extensions.gen_salt('bf', 8))
+       set admin_hash = extensions.crypt(p_new_admin_pass, extensions.gen_salt('bf', 10))
      where id = p_tid;
   end if;
   perform private.bump(p_tid);
