@@ -79,6 +79,10 @@ export function ChipsView(root, lv) {
   }
 
   function tapTile(pid) {
+    if (queued().has(pid) && !lv.state.chips.some((c) => c.player_id === pid)) {
+      toast('送信待ちです。電波が戻ったら自動で送ります');
+      return;
+    }
     if (!editable(pid)) {
       toast('登録済みです。直すときは主催者に頼んでください');
       return;
@@ -138,13 +142,14 @@ export function ChipsView(root, lv) {
     const activeName = active ? lv.playerName(active) : '';
     pad.update({ goLabel: '次の人', minusOn: p?.neg });
 
-    const waiting = outbox.items(lv.tid).filter((x) => x.kind === 'chips');
+    const waiting = outbox.items(lv.tid).filter((x) => x.kind === 'chips' || x.kind === 'undo-chips');
     const recent = outbox.recent(lv.tid).filter((x) => x.kind === 'chips').slice(-1);
     const notices = waiting.length || recent.length ? h('div', { class: 'notices' },
       waiting.map((x) => h('div', { class: 'notice ' + (x.status === 'failed' ? 'ng' : 'wait') },
         h('span', { class: 'grow' }, x.status === 'failed' ? `送信できませんでした：${x.error}` : `未送信：${x.label}（電波が戻ったら自動で送ります）`),
+        x.status === 'failed' ? h('button', { class: 'btn small', onclick: () => outbox.retry(x.id) }, '再送') : null,
         x.status === 'failed'
-          ? h('button', { class: 'btn small', onclick: () => outbox.discard(x.id) }, '破棄')
+          ? h('button', { class: 'btn small', onclick: async () => { if (await confirmSheet({ title: `${x.label}を破棄しますか？`, ok: '破棄する', danger: true })) outbox.discard(x.id); } }, '破棄')
           : h('button', { class: 'btn small', onclick: () => outbox.flush() }, '今すぐ送る'))),
       recent.map((x) => h('div', { class: 'notice ok' },
         h('span', { class: 'grow' }, `${x.label}を登録しました`),
@@ -175,6 +180,8 @@ export function ChipsView(root, lv) {
       active
         ? h('div', { class: 'chip-pad' },
           h('div', { class: 'who' }, h('b', null, `${activeName} さん`),
+            lv.isAdmin && lv.state.chips.some((c) => c.player_id === active)
+              ? h('button', { class: 'btn small ghost', style: { color: 'var(--danger)' }, onclick: () => clearRegistered(active) }, '登録を消す') : null,
             h('span', { class: 'v' + (v < 0 || p?.neg ? ' minus' : v > 0 ? ' plus' : '') }, v === null ? (p?.neg ? '−' : '–') : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)}枚`)),
           pad.el)
         : h('div', { class: 'chip-pad' },
@@ -182,6 +189,17 @@ export function ChipsView(root, lv) {
             ? h('button', { class: 'btn primary block huge', disabled: saving, onclick: save }, `${entries.length}人分を登録する`)
             : h('p', { class: 'muted', style: { textAlign: 'center' } }, done === n ? '全員の登録が終わりました' : '名前をタップして枚数を入力')),
     );
+  }
+
+  async function clearRegistered(pid) {
+    const name = lv.playerName(pid);
+    if (!(await confirmSheet({ title: `${name}さんのチップ登録を消しますか？`, body: '「未入力」に戻ります。', ok: '消す', danger: true }))) return;
+    try {
+      await api.adminDeleteChip(lv.tid, lv.adminPass, pid);
+      pending.delete(pid);
+      await lv.refresh(true);
+      toast('消しました');
+    } catch (e) { toastError(e); }
   }
 
   async function save() {

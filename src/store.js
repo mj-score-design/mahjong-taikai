@@ -105,6 +105,11 @@ export class LiveTournament {
       }
       await this.load();
     } catch (e) {
+      // 主催者パスフレーズが別の端末で変更された → 参加者として読み直す
+      if (e.code === '28P01' && this.adminPass) {
+        sessions.set(this.tid, { adminPass: null });
+        try { await this.load(); return; } catch (e2) { e = e2; }
+      }
       this.error = e;
       this.emit();
     }

@@ -14,11 +14,12 @@ const MAX_DIGITS = 4; // 100点単位で4桁 = 999,900点まで
 export function InputView(root, lv, query) {
   root.classList.add('fit');
   const editId = query.get('edit');
-  const editing = editId ? lv.state.games.find((g) => g.id === editId) : null;
+  const editing = editId && lv.isAdmin ? lv.state.games.find((g) => g.id === editId) : null;
   if (editId && !editing) {
     root.classList.remove('fit');
-    add(root, h('div', { class: 'empty' }, h('p', null, 'この対局は見つかりませんでした。'),
-      h('a', { class: 'btn', href: `#/t/${lv.tid}/history` }, '履歴に戻る')));
+    add(root, h('div', { class: 'empty' },
+      h('p', null, lv.isAdmin ? 'この対局は見つかりませんでした（削除された可能性があります）。' : '対局の修正は主催者だけができます。'),
+      h('a', { class: 'btn', href: lv.isAdmin ? `#/t/${lv.tid}/history` : `#/t/${lv.tid}/input` }, lv.isAdmin ? '履歴に戻る' : '入力画面へ')));
     return {};
   }
 
@@ -168,14 +169,15 @@ export function InputView(root, lv, query) {
 
   // 未送信・送信エラー・取り消せる登録のお知らせ
   function notices() {
-    const items = outbox.items(lv.tid).filter((x) => x.kind === 'game');
+    const items = outbox.items(lv.tid).filter((x) => x.kind === 'game' || x.kind === 'undo-game');
     const recent = outbox.recent(lv.tid).filter((x) => x.kind === 'game').slice(-2);
     if (!items.length && !recent.length) return null;
     return h('div', { class: 'notices' },
       items.map((x) => h('div', { class: 'notice ' + (x.status === 'failed' ? 'ng' : 'wait') },
         h('span', { class: 'grow' }, x.status === 'failed' ? `送信できませんでした（${x.label}）：${x.error}` : `未送信：${x.label}（電波が戻ったら自動で送ります）`),
+        x.status === 'failed' ? h('button', { class: 'btn small', onclick: () => outbox.retry(x.id) }, '再送') : null,
         x.status === 'failed'
-          ? h('button', { class: 'btn small', onclick: async () => { if (await confirmSheet({ title: `${x.label}の入力を破棄しますか？`, ok: '破棄する', danger: true })) outbox.discard(x.id); } }, '破棄')
+          ? h('button', { class: 'btn small', onclick: async () => { if (await confirmSheet({ title: `${x.label}を破棄しますか？`, body: '破棄すると、この入力は送られません。', ok: '破棄する', danger: true })) outbox.discard(x.id); } }, '破棄')
           : h('button', { class: 'btn small', onclick: () => outbox.flush() }, '今すぐ送る'))),
       recent.map((x) => h('div', { class: 'notice ok' },
         h('span', { class: 'grow' }, `${x.label} を登録しました`),

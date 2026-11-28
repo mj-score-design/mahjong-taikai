@@ -17,9 +17,12 @@ created = {}
 
 
 def rpc(fn, args):
-    cfg = open(os.path.join(os.path.dirname(__file__), "..", "src", "config.js"), encoding="utf-8").read()
-    url = re.search(r"SUPABASE_URL = '([^']*)'", cfg).group(1)
-    key = re.search(r"SUPABASE_KEY = '([^']*)'", cfg).group(1)
+    if os.environ.get("RPC_URL"):
+        url, key = os.environ["RPC_URL"], "local"
+    else:
+        cfg = open(os.path.join(os.path.dirname(__file__), "..", "src", "config.js"), encoding="utf-8").read()
+        url = re.search(r"SUPABASE_URL = '([^']*)'", cfg).group(1)
+        key = re.search(r"SUPABASE_KEY = '([^']*)'", cfg).group(1)
     req = urllib.request.Request(f"{url}/rest/v1/rpc/{fn}", data=json.dumps(args).encode(),
                                  headers={"apikey": key, "Content-Type": "application/json"}, method="POST")
     return json.loads(urllib.request.urlopen(req, timeout=20).read() or "null")

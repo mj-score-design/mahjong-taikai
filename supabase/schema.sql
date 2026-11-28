@@ -197,8 +197,11 @@ declare
   pid uuid;
   sc int;
   ids uuid[] := '{}';
+  rnd text;
+  dup text;
 begin
   select (rules->>'startPoints')::int into sp from public.tournaments where id = p_tid;
+  select round_label into rnd from public.games where id = p_game_id;
   if jsonb_typeof(p_results) <> 'array' or jsonb_array_length(p_results) <> 4 then
     raise exception '対局者は4名を指定してください';
   end if;
@@ -223,6 +226,19 @@ begin
   end loop;
   if total <> sp::bigint * 4 then
     raise exception '素点の合計が % 点になっていません（現在 % 点）', sp * 4, total;
+  end if;
+  -- 同じ回戦に同じ人の対局がすでにあれば止める（2台で同じ卓を同時に入力した場合など）
+  if coalesce(rnd, '') <> '' then
+    select string_agg(distinct p.name, '、') into dup
+      from public.game_results r
+      join public.games g on g.id = r.game_id
+      join public.players p on p.id = r.player_id
+     where g.tournament_id = p_tid and g.round_label = rnd and g.id <> p_game_id
+       and r.player_id = any(ids);
+    if dup is not null then
+      raise exception '%さんは%ですでに入力されています。同じ対局を2回登録していないか確認してください', dup, rnd
+        using errcode = 'P0003';
+    end if;
   end if;
   delete from public.game_results where game_id = p_game_id;
   for i in 0..3 loop
@@ -375,11 +391,14 @@ begin
   if (select count(*) from public.games where tournament_id = p_tid) >= 2000 then
     raise exception '対局数の上限に達しました';
   end if;
-  insert into public.games (id, tournament_id, round_label, table_label, undo_hash)
-  values (gid, p_tid, left(btrim(private.clean_text(p_round)), 40), left(btrim(private.clean_text(p_table)), 40),
-          case when p_undo_token is null or p_undo_token = '' then null
-               else encode(extensions.digest(p_undo_token, 'sha256'), 'hex') end)
-  returning id into gid;
+  begin
+    insert into public.games (id, tournament_id, round_label, table_label, undo_hash)
+    values (gid, p_tid, left(btrim(private.clean_text(p_round)), 40), left(btrim(private.clean_text(p_table)), 40),
+            case when p_undo_token is null or p_undo_token = '' then null
+                 else encode(extensions.digest(p_undo_token, 'sha256'), 'hex') end);
+  exception when unique_violation then
+    return gid;  -- 同じIDがほぼ同時に届いた：先に届いた方で登録済み
+  end;
   perform private.save_results(p_tid, gid, p_results);
   perform private.bump(p_tid);
   return gid;
@@ -440,18 +459,22 @@ begin
     end if;
     if exists (select 1 from public.chips where tournament_id = p_tid and player_id = pid) then
       if is_admin then
-        update public.chips set count = cnt, updated_at = now()
+        update public.chips set count = cnt, updated_at = now(), undo_hash = null
          where tournament_id = p_tid and player_id = pid;
         updated := updated + 1;
       else
         skipped := skipped || to_jsonb(pid);
       end if;
     else
-      insert into public.chips (tournament_id, player_id, count, undo_hash)
-      values (p_tid, pid, cnt,
-              case when p_undo_token is null or p_undo_token = '' then null
-                   else encode(extensions.digest(p_undo_token, 'sha256'), 'hex') end);
-      inserted := inserted + 1;
+      begin
+        insert into public.chips (tournament_id, player_id, count, undo_hash)
+        values (p_tid, pid, cnt,
+                case when p_undo_token is null or p_undo_token = '' then null
+                     else encode(extensions.digest(p_undo_token, 'sha256'), 'hex') end);
+        inserted := inserted + 1;
+      exception when unique_violation then
+        skipped := skipped || to_jsonb(pid);
+      end;
     end if;
   end loop;
   if inserted + updated > 0 then
@@ -502,7 +525,8 @@ begin
   update public.games
      set round_label = left(btrim(private.clean_text(p_round)), 40),
          table_label = left(btrim(private.clean_text(p_table)), 40),
-         updated_at = now()
+         updated_at = now(),
+         undo_hash = null
    where id = p_game_id and tournament_id = p_tid;
   if not found then
     raise exception '対局が見つかりません';

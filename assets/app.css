@@ -65,7 +65,7 @@ button { cursor: pointer; touch-action: manipulation; }
 .appbar .back { border: 0; background: none; padding: 4px 8px 4px 0; font-size: 28px; line-height: 1; color: var(--green); }
 .appbar .role {
   flex: none; border: 1px solid var(--line-strong); background: var(--bg); color: var(--muted);
-  border-radius: 99px; padding: 4px 12px; font-size: 13px; font-weight: 700;
+  border-radius: 99px; padding: 4px 14px; min-height: 40px; font-size: 13px; font-weight: 700;
 }
 .appbar .role.on { background: var(--green); border-color: var(--green); color: #fff; }
 .badge-demo { flex: none; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--gold-tint); color: #8a5a00; font-weight: 700; }
@@ -224,7 +224,10 @@ textarea.input { min-height: 160px; line-height: 1.6; }
   display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
   overflow: hidden;
 }
-.cell .n { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cell .n {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-clamp: 2;
+  max-width: 100%; overflow: hidden; word-break: break-all; line-height: 1.15;
+}
 .grid.dense .cell { min-height: 46px; font-size: 15px; }
 .cell small { font-size: 12px; font-weight: 500; color: var(--muted); }
 .cell.table { min-height: 84px; font-size: 26px; }
@@ -294,7 +297,7 @@ textarea.input { min-height: 160px; line-height: 1.6; }
 .keypad.compact .key { min-height: clamp(42px, 6.2dvh, 50px); font-size: 24px; }
 .keypad.compact .key.go { grid-row: auto; grid-column: 1 / -1; min-height: clamp(42px, 6.2dvh, 50px); }
 .grid.c5 { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
-.grid.c5 .cell { min-height: 46px; font-size: 13.5px; padding: 3px 2px; letter-spacing: -.02em; }
+.grid.c5 .cell { min-height: 46px; font-size: 13px; padding: 3px 2px; letter-spacing: -.03em; }
 .grid.c5 .ctile .v { font-size: 18px; }
 .grid.c5 .ctile small { font-size: 11px; }
 .chip-sum .btn { flex: 1; min-height: 50px; }
@@ -403,3 +406,32 @@ textarea.input { min-height: 160px; line-height: 1.6; }
 .ctile small.q { color: #7a5200; font-weight: 700; }
 .appbar .pending { flex: none; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: var(--gold-tint); color: #7a5200; white-space: nowrap; }
 .appbar .pending.ng { background: #fdecea; color: var(--danger); }
+
+/* ---------- とても低い画面（iPhone SE 初代など）：入力画面を詰める ---------- */
+@media (max-height: 620px) {
+  :root { --header-h: 50px; --tabbar-h: 56px; }
+  .appbar { padding-top: calc(env(safe-area-inset-top) + 4px); padding-bottom: 4px; }
+  .appbar h1 { font-size: 16px; }
+  main.fit { padding-top: 6px; padding-bottom: 6px; }
+  .steps { margin-bottom: 6px; }
+  .steps button { min-height: 36px; padding: 4px; font-size: 13px; }
+  .score-rows { gap: 3px; }
+  .srow { height: 50px; gap: 6px; padding-right: 10px; }
+  .srow .nm { font-size: 16px; line-height: 1.2; }
+  .srow .pt { font-size: 12px; line-height: 1.2; }
+  .srow .sc { font-size: 30px; }
+  .srow .rk { font-size: 22px; }
+  .srow { grid-template-columns: 34px minmax(0, 1fr) auto; }
+  .keypad { gap: 6px; }
+  .key { min-height: 40px; font-size: 24px; }
+  .q { font-size: 19px; margin-bottom: 6px; }
+  .round-pick { margin-bottom: 8px; }
+  .round-pick .arrow { width: 44px; height: 44px; }
+  .round-pick .label { font-size: 22px; }
+  .cell.table { min-height: 64px; font-size: 22px; }
+  .slot { min-height: 48px; }
+  .chip-sum .box { min-height: 44px; padding: 6px 10px; }
+  .chip-sum .box b { font-size: 22px; }
+  .keypad.compact .key { min-height: 40px; }
+  .btn.huge { min-height: 56px; font-size: 19px; }
+}

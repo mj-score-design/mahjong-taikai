@@ -139,6 +139,16 @@ async function renderTournament(tid, sub, query) {
   mount(app, bar, main, showTabs ? tabbar(tid, sub, admin) : null);
   const view = View(main, lv, query);
   const unsub = lv.subscribe(() => {
+    // 開いている間に大会が削除された・合言葉が変わった
+    if (lv.error && (lv.error.code === 'P0002' || (lv.error.code === '28P01' && !lv.adminPass))) {
+      const msg = lv.error.code === 'P0002' ? 'この大会は削除されました' : '合言葉が変更されました。主催者から新しい招待URLをもらってください';
+      destroyCurrent();
+      lv.stop();
+      live = null;
+      sessions.set(lv.tid, { code: null });
+      renderSimple('join:' + lv.tid, '大会に参加', JoinView, { tid: lv.tid, error: msg });
+      return;
+    }
     // 主催者ログイン／解除で見られる画面が変わったら作り直す
     if (lv.isAdmin !== admin) { route(); return; }
     // 枠（主催者バッジ・更新ランプ・大会名）だけ差し替え、本体はビューに任せる
@@ -150,6 +160,8 @@ async function renderTournament(tid, sub, query) {
   });
   current = { key, view, unsub };
   window.scrollTo(0, 0);
+  // 画面を切り替えたら、すぐに最新か確認する（6秒ごとの自動更新を待たない）
+  lv.refresh();
 }
 
 export function route() {

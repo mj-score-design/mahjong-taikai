@@ -69,12 +69,42 @@ jobs:
           pip install -q playwright==1.49.1 opencv-python-headless numpy
           mkdir -p shots
           BASE="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" python tests/e2e.py shots 2>&1 | tee shots/result.txt
-          exit ${PIPESTATUS[0]}
+          r1=${PIPESTATUS[0]}
+          BASE="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" python tests/e2e_edge.py shots/edge 2>&1 | tee shots/edge-result.txt
+          r2=${PIPESTATUS[0]}
+          exit $(( r1 || r2 ))
+      - name: Security probe against the live database
+        if: always() && steps.chk.outputs.skip != '1'
+        run: |
+          URL=$(sed -n "s/^export const SUPABASE_URL = '\(.*\)';/\1/p" src/config.js)
+          KEY=$(sed -n "s/^export const SUPABASE_KEY = '\(.*\)';/\1/p" src/config.js)
+          fail=0
+          mkdir -p shots
+          for t in tournaments players games game_results chips; do
+            body=$(curl -s "$URL/rest/v1/$t?select=*&limit=1" -H "apikey: $KEY")
+            echo "table $t -> $body" | tee -a shots/security.txt
+            echo "$body" | grep -q '^\[' && { echo "LEAK: table $t is readable"; fail=1; }
+          done
+          for t in tournaments players; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$URL/rest/v1/$t" -H "apikey: $KEY" -H "Content-Type: application/json" -d '{"name":"x"}')
+            echo "insert $t -> $code" | tee -a shots/security.txt
+            [ "$code" -lt 300 ] && { echo "LEAK: can insert into $t"; fail=1; }
+          done
+          for f in check_code save_results random_id; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$URL/rest/v1/rpc/$f" -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}')
+            echo "private rpc $f -> $code" | tee -a shots/security.txt
+            [ "$code" -lt 300 ] && { echo "LEAK: private function $f callable"; fail=1; }
+          done
+          gql=$(curl -s -X POST "$URL/graphql/v1" -H "apikey: $KEY" -H "Content-Type: application/json" -d '{"query":"{ tournamentsCollection { edges { node { id name } } } }"}')
+          echo "graphql -> $gql" | tee -a shots/security.txt
+          echo "$gql" | grep -q '"node"' && { echo "LEAK: graphql exposes tournaments"; fail=1; }
+          exit $fail
       - name: Save screenshots to test-results branch
         if: always() && steps.chk.outputs.skip != '1'
         run: |
           mkdir -p shots && cd shots
           echo "$(date -u +%FT%TZ) ${{ job.status }} $(git -C .. rev-parse --short HEAD)" > status.txt
+          rm -rf edge/*.png 2>/dev/null || true
           git init -q -b test-results
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

@@ -17,4 +17,5 @@ SQL
 $PSQL -v ON_ERROR_STOP=1 -q -d $DB -f supabase/schema.sql >/dev/null
 $PSQL -v ON_ERROR_STOP=1 -q -d $DB -f supabase/schema.sql >/dev/null
 $PSQL -v ON_ERROR_STOP=1 -q -d $DB -o /dev/null -f tests/sql/test.sql
+$PSQL -v ON_ERROR_STOP=1 -q -d $DB -o /dev/null -f tests/sql/attack.sql
 echo "SQL tests passed"

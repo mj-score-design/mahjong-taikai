@@ -57,6 +57,17 @@ function checkAdmin(db, tid, pass) {
 }
 const bump = (t) => { t.version += 1; };
 
+function checkDupInRound(t, round, results, selfId) {
+  if (!round) return;
+  const ids = new Set(results.map((r) => r.player_id));
+  const dup = new Set();
+  for (const g of t.games) {
+    if (g.id === selfId || g.round_label !== round) continue;
+    for (const r of g.results) if (ids.has(r.player_id)) dup.add(t.players.find((p) => p.id === r.player_id)?.name);
+  }
+  if (dup.size) fail(`${[...dup].join('、')}さんは${round}ですでに入力されています。同じ対局を2回登録していないか確認してください`, 'P0003');
+}
+
 function validateResults(t, results) {
   if (!Array.isArray(results) || results.length !== 4) fail('対局者は4名を指定してください');
   const ids = new Set();
@@ -125,6 +136,7 @@ const fns = {
     const t = checkCode(db, p_tid, p_code);
     if (p_game_id && t.games.some((g) => g.id === p_game_id)) return p_game_id; // 再送
     const results = validateResults(t, p_results);
+    checkDupInRound(t, squash(p_round).slice(0, 40), results, p_game_id);
     const g = { id: p_game_id || uuid(), round_label: squash(p_round).slice(0, 40), table_label: squash(p_table).slice(0, 40), created_at: now(), updated_at: now(), results, _undo: p_undo_token || null };
     t.games.push(g);
     bump(t);
@@ -160,7 +172,7 @@ const fns = {
       if (!t.players.some((p) => p.id === e.player_id)) fail('大会に登録されていない参加者が含まれています');
       const ex = t.chips.find((c) => c.player_id === e.player_id);
       if (ex) {
-        if (isAdmin) { ex.count = e.count; ex.updated_at = now(); updated++; } else skipped.push(e.player_id);
+        if (isAdmin) { ex.count = e.count; ex.updated_at = now(); ex._undo = null; updated++; } else skipped.push(e.player_id);
       } else {
         t.chips.push({ player_id: e.player_id, count: e.count, created_at: now(), updated_at: now(), _undo: p_undo_token || null });
         inserted++;
@@ -178,6 +190,8 @@ const fns = {
     const g = t.games.find((x) => x.id === p_game_id);
     if (!g) fail('対局が見つかりません');
     g.results = validateResults(t, p_results);
+    checkDupInRound(t, squash(p_round).slice(0, 40), g.results, g.id);
+    g._undo = null;
     g.round_label = squash(p_round).slice(0, 40);
     g.table_label = squash(p_table).slice(0, 40);
     g.updated_at = now();
