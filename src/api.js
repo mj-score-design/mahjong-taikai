@@ -41,10 +41,12 @@ export const api = {
   getState: (tid, code) => rpc('get_state', { p_tid: tid, p_code: code }),
   getVersion: (tid, code) => rpc('get_version', { p_tid: tid, p_code: code }),
   addPlayers: (tid, code, names) => rpc('add_players', { p_tid: tid, p_code: code, p_names: names }),
-  addGame: (tid, code, round, table, results) =>
-    rpc('add_game', { p_tid: tid, p_code: code, p_round: round, p_table: table, p_results: results }),
-  setChips: (tid, code, entries, adminPass = null) =>
-    rpc('set_chips', { p_tid: tid, p_code: code, p_entries: entries, p_admin_pass: adminPass }),
+  addGame: (tid, code, round, table, results, { gameId = null, undoToken = null } = {}) =>
+    rpc('add_game', { p_tid: tid, p_code: code, p_round: round, p_table: table, p_results: results, p_game_id: gameId, p_undo_token: undoToken }),
+  undoGame: (tid, code, gameId, undoToken) => rpc('undo_game', { p_tid: tid, p_code: code, p_game_id: gameId, p_undo_token: undoToken }),
+  setChips: (tid, code, entries, adminPass = null, undoToken = null) =>
+    rpc('set_chips', { p_tid: tid, p_code: code, p_entries: entries, p_admin_pass: adminPass, p_undo_token: undoToken }),
+  undoChips: (tid, code, undoToken) => rpc('undo_chips', { p_tid: tid, p_code: code, p_undo_token: undoToken }),
   verifyAdmin: (tid, pass) => rpc('verify_admin', { p_tid: tid, p_pass: pass }),
   adminUpdateGame: (tid, pass, gameId, round, table, results) =>
     rpc('admin_update_game', { p_tid: tid, p_pass: pass, p_game_id: gameId, p_round: round, p_table: table, p_results: results }),

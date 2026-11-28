@@ -149,6 +149,16 @@ try:
         page.wait_for_selector(".done-box")
         page.wait_for_timeout(400)
         shot(page, "10_done", no_scroll=True)
+
+        # 登録直後の取り消し → 点数画面に戻り、値はそのまま → もう一度登録
+        expect(page.locator(".undo-btn")).to_contain_text("あと4:")
+        page.locator(".undo-btn").click()
+        page.locator(".sheet").get_by_role("button", name="取り消す").click()
+        page.wait_for_selector(".srow")
+        expect(page.locator(".srow").nth(0)).to_contain_text("42,0")
+        shot(page, "10a_after_undo", no_scroll=True)
+        page.get_by_role("button", name="この内容で登録する").click()
+        page.wait_for_selector(".done-box")
         page.get_by_role("button", name="次の卓を入力する").click()
 
         # A卓は入力済み、4人は候補から消える
@@ -157,10 +167,22 @@ try:
         expect(page.locator(".grid .cell", has_text=re.compile("^山田太郎$"))).to_have_count(0)
         page.locator(".steps button").first.click()  # 戻る
 
-        # マイナス（4人目が自動でマイナス）
+        # 圏外で入力（4人目が自動でマイナス）→ 端末に保存 → 電波が戻ったら自動送信
+        ctx.set_offline(True)
         enter_game(page, "B卓", ["参加者05", "参加者06", "参加者07", "参加者08"], ["612", "305", "101"],
                    check=lambda: expect(page.locator(".srow").nth(3)).to_contain_text("−1,800"))
+        expect(page.locator(".done-box")).to_contain_text("この端末に保存しました")
+        expect(page.locator(".appbar .pending")).to_contain_text("未送信 1件")
+        shot(page, "10b_offline_saved", no_scroll=True)
         page.get_by_role("button", name="次の卓を入力する").click()
+        expect(page.locator(".notice.wait")).to_contain_text("B卓")
+        expect(page.locator(".cell.table", has_text="B卓")).to_contain_text("入力済み")
+        shot(page, "10c_offline_pending", no_scroll=True)
+        ctx.set_offline(False)
+        page.wait_for_selector(".appbar .pending", state="detached", timeout=20000)
+        expect(page.locator(".notice.ok", has_text="B卓")).to_be_visible()
+        expect(page.locator(".cell.table", has_text="B卓")).to_contain_text("入力済み")
+        shot(page, "10d_back_online", no_scroll=True)
 
         # 4人目を手で直して合計が合わない → 登録できない → 直して登録（同点3人）
         page.locator(".cell.table", has_text="C卓").click()
@@ -237,6 +259,20 @@ try:
         assert p2.locator(".tabbar a").count() == 2, "participant should have 2 tabs"
         expect(p2.locator(".round-pick")).to_contain_text("第1回戦")
         shot(p2, "18_participant_input", no_scroll=True)
+
+        # 圏外でページを読み込み直しても開ける → 入力は送信待ち → 電波が戻ると送信
+        p2.evaluate("navigator.serviceWorker.ready.then(() => true)")
+        p2.wait_for_timeout(500)
+        ctx2.set_offline(True)
+        p2.reload()
+        p2.wait_for_selector(".cell.table", timeout=15000)
+        enter_game(p2, "D卓", ["参加者13", "参加者14", "参加者15", "参加者16"], ["300", "250", "250"])
+        expect(p2.locator(".done-box")).to_contain_text("この端末に保存しました")
+        shot(p2, "18b_offline_reload_entry", no_scroll=True)
+        ctx2.set_offline(False)
+        p2.wait_for_selector(".appbar .pending", state="detached", timeout=20000)
+        expect(p2.locator(".done-box")).to_contain_text("登録しました")
+        p2.get_by_role("button", name="次の卓を入力する").click()
         tid = created["tid"]
         for hidden in ["rank", "history", "menu"]:
             p2.goto(f"{BASE}#/t/{tid}/{hidden}")

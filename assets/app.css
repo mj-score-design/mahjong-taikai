@@ -387,3 +387,19 @@ textarea.input { min-height: 160px; line-height: 1.6; }
 .example table { width: 100%; border-collapse: collapse; }
 .example td { padding: 4px; text-align: right; font-family: var(--num); font-size: 17px; }
 .example td:first-child { text-align: left; font-family: var(--font); color: var(--muted); font-size: 15px; }
+
+/* ---------- 未送信・取り消しのお知らせ ---------- */
+.notices { flex: none; display: grid; gap: 6px; margin-bottom: 8px; }
+.notice { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: var(--radius-s); font-size: 14px; font-weight: 700; line-height: 1.35; }
+.notice .btn.small { min-height: 38px; flex: none; white-space: nowrap; }
+.notice.ok { background: var(--green-tint); color: var(--green-deep); }
+.notice.wait { background: var(--gold-tint); color: #7a5200; }
+.notice.ng { background: #fdecea; color: var(--danger); }
+.remain { font-family: var(--num); font-variant-numeric: tabular-nums; }
+.done-mark.wait { background: var(--gold); }
+.done-mark.static { animation: none; }
+.offline-note { margin: 0; padding: 6px 12px; border-radius: 8px; background: var(--gold-tint); color: #7a5200; font-weight: 700; }
+.btn.undo-btn { min-height: 46px; margin-top: 4px; color: var(--danger); }
+.ctile small.q { color: #7a5200; font-weight: 700; }
+.appbar .pending { flex: none; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: var(--gold-tint); color: #7a5200; white-space: nowrap; }
+.appbar .pending.ng { background: #fdecea; color: var(--danger); }

@@ -101,8 +101,8 @@ const fns = {
       role,
       tournament: { id: t.id, name: t.name, held_on: t.held_on, rules: t.rules, version: t.version, created_at: t.created_at },
       players: t.players,
-      games: full ? t.games : t.games.map((g) => ({ ...g, results: g.results.map((r) => ({ player_id: r.player_id })) })),
-      chips: full ? t.chips : t.chips.map((c) => ({ player_id: c.player_id })),
+      games: t.games.map(({ _undo, ...g }) => (full ? g : { ...g, results: g.results.map((r) => ({ player_id: r.player_id })) })),
+      chips: t.chips.map(({ _undo, ...c }) => (full ? c : { player_id: c.player_id })),
     };
   },
   add_players(db, { p_tid, p_code, p_names }) {
@@ -121,15 +121,35 @@ const fns = {
     if (added.length) bump(t);
     return { added, skipped };
   },
-  add_game(db, { p_tid, p_code, p_round, p_table, p_results }) {
+  add_game(db, { p_tid, p_code, p_round, p_table, p_results, p_game_id, p_undo_token }) {
     const t = checkCode(db, p_tid, p_code);
+    if (p_game_id && t.games.some((g) => g.id === p_game_id)) return p_game_id; // 再送
     const results = validateResults(t, p_results);
-    const g = { id: uuid(), round_label: squash(p_round).slice(0, 40), table_label: squash(p_table).slice(0, 40), created_at: now(), updated_at: now(), results };
+    const g = { id: p_game_id || uuid(), round_label: squash(p_round).slice(0, 40), table_label: squash(p_table).slice(0, 40), created_at: now(), updated_at: now(), results, _undo: p_undo_token || null };
     t.games.push(g);
     bump(t);
     return g.id;
   },
-  set_chips(db, { p_tid, p_code, p_entries, p_admin_pass }) {
+  undo_game(db, { p_tid, p_code, p_game_id, p_undo_token }) {
+    const t = checkCode(db, p_tid, p_code);
+    const g = t.games.find((x) => x.id === p_game_id);
+    if (!g) return null;
+    if (!g._undo || g._undo !== p_undo_token) fail('この対局は、登録した端末からしか取り消せません');
+    if (Date.now() - new Date(g.created_at).getTime() > 5 * 60 * 1000) fail('登録から5分を過ぎたため取り消せません。主催者に修正を頼んでください');
+    t.games = t.games.filter((x) => x.id !== p_game_id);
+    bump(t);
+    return null;
+  },
+  undo_chips(db, { p_tid, p_code, p_undo_token }) {
+    const t = checkCode(db, p_tid, p_code);
+    if (!p_undo_token) fail('取り消し用の情報がありません');
+    const mine = t.chips.filter((c) => c._undo === p_undo_token);
+    if (mine.some((c) => Date.now() - new Date(c.created_at).getTime() > 5 * 60 * 1000)) fail('登録から5分を過ぎたため取り消せません。主催者に修正を頼んでください');
+    t.chips = t.chips.filter((c) => c._undo !== p_undo_token);
+    if (mine.length) bump(t);
+    return mine.length;
+  },
+  set_chips(db, { p_tid, p_code, p_entries, p_admin_pass, p_undo_token }) {
     const t = checkCode(db, p_tid, p_code);
     const isAdmin = !!p_admin_pass;
     if (isAdmin) checkAdmin(db, p_tid, p_admin_pass);
@@ -142,7 +162,7 @@ const fns = {
       if (ex) {
         if (isAdmin) { ex.count = e.count; ex.updated_at = now(); updated++; } else skipped.push(e.player_id);
       } else {
-        t.chips.push({ player_id: e.player_id, count: e.count, updated_at: now() });
+        t.chips.push({ player_id: e.player_id, count: e.count, created_at: now(), updated_at: now(), _undo: p_undo_token || null });
         inserted++;
       }
     }
@@ -216,6 +236,8 @@ export function createMockBackend() {
   return {
     async rpc(fn, args) {
       await new Promise((r) => setTimeout(r, 120));
+      // 本物と同じく、圏外では通信エラーにする
+      if (navigator.onLine === false) throw new ApiError('通信できませんでした。電波の状態を確認して、もう一度お試しください', 'network');
       const db = load();
       const f = fns[fn];
       if (!f) throw new ApiError('unknown rpc ' + fn);

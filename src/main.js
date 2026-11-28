@@ -3,6 +3,7 @@ import { h, mount, icon, toastError } from './ui.js';
 import { isDemo } from './api.js';
 import { go, parseHash, ensureAdmin } from './nav.js';
 import { sessions, LiveTournament } from './store.js';
+import { outbox } from './outbox.js';
 import { HomeView, CreateView, JoinView } from './views/home.js';
 import { RankView } from './views/rank.js';
 import { InputView } from './views/input.js';
@@ -39,6 +40,7 @@ function appbar({ title, sub, back, lv }) {
     back ? h('button', { class: 'back', 'aria-label': '戻る', onclick: () => go(back) }, '‹') : null,
     h('h1', null, h('span', null, title), sub ? h('small', null, sub) : null),
     isDemo ? h('span', { class: 'badge-demo' }, 'お試し') : null,
+    pendingBadge(lv),
     lv ? h('span', { class: 'live-dot' + (lv.error ? ' stale' : ''), title: lv.error ? '更新できていません' : '自動更新中' }) : null,
     lv ? h('button', {
       class: 'role' + (lv.isAdmin ? ' on' : ''),
@@ -49,6 +51,14 @@ function appbar({ title, sub, back, lv }) {
       },
     }, lv.isAdmin ? '主催者' : '主催者ログイン') : null,
   );
+}
+
+function pendingBadge(lv) {
+  if (!lv) return null;
+  const items = outbox.items(lv.tid);
+  if (!items.length) return null;
+  const failed = items.some((x) => x.status === 'failed');
+  return h('span', { class: 'pending' + (failed ? ' ng' : ''), role: 'status' }, failed ? '送信エラー' : `未送信 ${items.length}件`);
 }
 
 function tabbar(tid, active, isAdmin) {
@@ -159,3 +169,8 @@ export function route() {
 
 window.addEventListener('hashchange', route);
 route();
+
+// 圏外でも画面を開けるように（対応ブラウザのみ）
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}

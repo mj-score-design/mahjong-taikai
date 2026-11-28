@@ -6,6 +6,7 @@ import { sessions } from '../store.js';
 import { go, ensureAdmin } from '../nav.js';
 import { keypad, bindKeys } from '../keypad.js';
 import { computeGame, expectedTotal, fmtPt, fmtScore } from '../calc.js';
+import { outbox, newId, newToken, remainLabel } from '../outbox.js';
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRST'.split('');
 const MAX_DIGITS = 4; // 100点単位で4桁 = 999,900点まで
@@ -32,9 +33,10 @@ export function InputView(root, lv, query) {
   let showAll = false;
   let saving = false;
   let lastSaved = null;
+  let doneShown = false; // 完了マークの動きは最初の1回だけ
 
   // ---------- 回戦・卓の計算 ----------
-  const games = () => lv.state.games.filter((g) => g.id !== editId);
+  const games = () => lv.viewGames.filter((g) => g.id !== editId);
   const nTables = () => Math.max(1, Math.floor(lv.state.players.length / 4));
   const tableNames = () => {
     const list = LETTERS.slice(0, Math.min(nTables(), LETTERS.length)).map((l) => l + '卓');
@@ -149,6 +151,7 @@ export function InputView(root, lv, query) {
         lv.isAdmin ? h('a', { class: 'btn primary', href: `#/t/${lv.tid}/menu` }, '参加者を登録する') : h('p', null, '主催者に登録を依頼してください。'))];
     }
     return [
+      notices(),
       h('div', { class: 'q' }, 'どの卓の結果ですか？'),
       h('div', { class: 'round-pick' },
         h('button', { class: 'arrow', type: 'button', 'aria-label': '前の回戦', disabled: ri <= 0, onclick: () => { round = list[ri - 1]; render(); } }, '‹'),
@@ -161,6 +164,28 @@ export function InputView(root, lv, query) {
       h('div', { class: 'link-row' },
         h('button', { class: 'btn ghost', type: 'button', onclick: () => { table = ''; step = 'players'; render(); } }, '卓を指定せずに入力')),
     ];
+  }
+
+  // 未送信・送信エラー・取り消せる登録のお知らせ
+  function notices() {
+    const items = outbox.items(lv.tid).filter((x) => x.kind === 'game');
+    const recent = outbox.recent(lv.tid).filter((x) => x.kind === 'game').slice(-2);
+    if (!items.length && !recent.length) return null;
+    return h('div', { class: 'notices' },
+      items.map((x) => h('div', { class: 'notice ' + (x.status === 'failed' ? 'ng' : 'wait') },
+        h('span', { class: 'grow' }, x.status === 'failed' ? `送信できませんでした（${x.label}）：${x.error}` : `未送信：${x.label}（電波が戻ったら自動で送ります）`),
+        x.status === 'failed'
+          ? h('button', { class: 'btn small', onclick: async () => { if (await confirmSheet({ title: `${x.label}の入力を破棄しますか？`, ok: '破棄する', danger: true })) outbox.discard(x.id); } }, '破棄')
+          : h('button', { class: 'btn small', onclick: () => outbox.flush() }, '今すぐ送る'))),
+      recent.map((x) => h('div', { class: 'notice ok' },
+        h('span', { class: 'grow' }, `${x.label} を登録しました`),
+        h('button', {
+          class: 'btn small', onclick: async () => {
+            if (!(await confirmSheet({ title: `${x.label}の登録を取り消しますか？`, body: '取り消したあと、もう一度入力してください。', ok: '取り消す', danger: true }))) return;
+            try { await outbox.undo(x.id); await lv.refresh(true); toast('取り消しました'); render(); } catch (e) { toastError(e); }
+          },
+        }, '取り消す', h('span', { class: 'remain', dataset: { sent: String(x.sentAt) } }, ` ${remainLabel(x.sentAt)}`)))),
+    );
   }
 
   // ② 4人
@@ -339,11 +364,16 @@ export function InputView(root, lv, query) {
         go(`/t/${lv.tid}/history`);
         return;
       }
-      await api.addGame(lv.tid, lv.code, round, table, results);
+      const item = {
+        id: newId(), tid: lv.tid, code: lv.code, kind: 'game', token: newToken(),
+        label: [round, table].filter(Boolean).join(' ') || '対局', args: { round, table, results },
+      };
+      await outbox.submit(item);
       sessions.set(lv.tid, { lastRound: round });
-      lastSaved = { round, table, results: [...results].sort((a, b) => b.score - a.score) };
+      lastSaved = { id: item.id, round, table, results: [...results].sort((a, b) => b.score - a.score) };
       step = 'done';
-      await lv.refresh(true);
+      doneShown = false;
+      lv.refresh(true);
     } catch (e) {
       toastError(e);
     } finally {
@@ -352,17 +382,48 @@ export function InputView(root, lv, query) {
     }
   }
 
+  function savedStatus(id) {
+    const q = outbox.items(lv.tid).find((x) => x.id === id);
+    if (q) return { state: q.status === 'failed' ? 'failed' : 'queued', error: q.error };
+    const r = outbox.recent(lv.tid).find((x) => x.id === id);
+    if (r) return { state: 'sent', sentAt: r.sentAt };
+    return { state: 'final' };
+  }
+
+  async function undoSaved() {
+    const ok = await confirmSheet({
+      title: 'この登録を取り消しますか？',
+      body: '取り消すと点数の画面に戻るので、直してからもう一度登録してください。',
+      ok: '取り消す', danger: true,
+    });
+    if (!ok) return;
+    try {
+      await outbox.undo(lastSaved.id);
+      await lv.refresh(true);
+      step = 'scores';
+      active = -1;
+      render();
+      toast('取り消しました', { ms: 1800 });
+    } catch (e) { toastError(e); }
+  }
+
   function viewDone() {
     const s = lastSaved;
+    const st = savedStatus(s.id);
+    setTimeout(() => { doneShown = true; }, 0);
+    const queued = st.state === 'queued' || st.state === 'failed';
     return [h('div', { class: 'done-box' },
-      h('div', { class: 'done-mark', 'aria-hidden': 'true' }, '✓'),
-      h('h2', null, '登録しました'),
+      h('div', { class: 'done-mark' + (queued ? ' wait' : '') + (doneShown ? ' static' : ''), 'aria-hidden': 'true' }, queued ? '…' : '✓'),
+      h('h2', null, queued ? 'この端末に保存しました' : '登録しました'),
+      queued ? h('p', { class: 'offline-note' }, st.state === 'failed' ? `送信できませんでした：${st.error}` : '電波が戻ったら自動で送ります（未送信）') : null,
       h('p', { class: 'muted', style: { margin: 0, fontSize: '18px' } }, [s.round, s.table].filter(Boolean).join(' ')),
       h('div', { class: 'done-list' }, s.results.map((r, i) => h('div', null,
         h('span', { class: 'r' }, `${i + 1}着`),
         h('span', null, lv.playerName(r.player_id)),
         h('span', { class: 's' + (r.score < 0 ? ' minus' : '') }, fmtScore(r.score))))),
       h('button', { class: 'btn primary block huge', onclick: resetForNext }, '次の卓を入力する'),
+      st.state !== 'final' ? h('button', { class: 'btn ghost block undo-btn', onclick: undoSaved },
+        '登録を取り消して直す', st.state === 'sent' ? h('span', { class: 'remain', dataset: { sent: String(st.sentAt) } }, `（あと${remainLabel(st.sentAt)}）`) : null) : null,
     )];
   }
 
@@ -378,9 +439,17 @@ export function InputView(root, lv, query) {
     render();
   }
 
+  const tick = setInterval(() => {
+    for (const el of root.querySelectorAll('.remain[data-sent]')) {
+      const sent = Number(el.dataset.sent);
+      if (Date.now() - sent >= 5 * 60 * 1000) { render(); return; }
+      el.textContent = el.textContent.startsWith('（') ? `（あと${remainLabel(sent)}）` : ` ${remainLabel(sent)}`;
+    }
+  }, 1000);
+
   render();
   return {
-    update: () => { if (step === 'table' || step === 'players') render(); },
-    destroy: () => { unbind(); root.classList.remove('fit'); },
+    update: () => { if (step === 'table' || step === 'players' || step === 'done') render(); },
+    destroy: () => { unbind(); clearInterval(tick); root.classList.remove('fit'); },
   };
 }

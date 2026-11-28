@@ -49,6 +49,8 @@ create table if not exists public.games (
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now()
 );
+alter table public.games add column if not exists undo_hash text;
+
 create index if not exists games_tournament_idx on public.games (tournament_id, created_at);
 
 create table if not exists public.game_results (
@@ -69,6 +71,8 @@ create table if not exists public.chips (
   updated_at    timestamptz not null default now(),
   primary key (tournament_id, player_id)
 );
+
+alter table public.chips add column if not exists undo_hash text;
 
 alter table public.tournaments  enable row level security;
 alter table public.players      enable row level security;
@@ -348,28 +352,64 @@ begin
   return jsonb_build_object('added', added, 'skipped', skipped);
 end $$;
 
+-- 端末で決めたID（p_game_id）で登録する。電波が悪く同じ内容が再送されても1件にしかならない。
+-- p_undo_token を渡すと、その端末から5分以内なら取り消せる（サーバーにはハッシュだけ保存）。
+drop function if exists public.add_game(text, text, text, text, jsonb);
 create or replace function public.add_game(
-  p_tid text, p_code text, p_round text, p_table text, p_results jsonb
+  p_tid text, p_code text, p_round text, p_table text, p_results jsonb,
+  p_game_id uuid default null, p_undo_token text default null
 ) returns uuid
 language plpgsql volatile security definer set search_path = '' as $$
-declare gid uuid;
+declare
+  gid uuid := coalesce(p_game_id, gen_random_uuid());
+  owner_tid text;
 begin
   perform private.check_code(p_tid, p_code);
+  select tournament_id into owner_tid from public.games where id = gid;
+  if found then
+    if owner_tid <> p_tid then
+      raise exception '対局IDが重複しています';
+    end if;
+    return gid;  -- 再送：すでに登録済み
+  end if;
   if (select count(*) from public.games where tournament_id = p_tid) >= 2000 then
     raise exception '対局数の上限に達しました';
   end if;
-  insert into public.games (tournament_id, round_label, table_label)
-  values (p_tid, left(btrim(private.clean_text(p_round)), 40), left(btrim(private.clean_text(p_table)), 40))
+  insert into public.games (id, tournament_id, round_label, table_label, undo_hash)
+  values (gid, p_tid, left(btrim(private.clean_text(p_round)), 40), left(btrim(private.clean_text(p_table)), 40),
+          case when p_undo_token is null or p_undo_token = '' then null
+               else encode(extensions.digest(p_undo_token, 'sha256'), 'hex') end)
   returning id into gid;
   perform private.save_results(p_tid, gid, p_results);
   perform private.bump(p_tid);
   return gid;
 end $$;
 
+-- 登録直後の取り消し（登録した端末の鍵が必要・5分以内）
+create or replace function public.undo_game(p_tid text, p_code text, p_game_id uuid, p_undo_token text) returns void
+language plpgsql volatile security definer set search_path = '' as $$
+declare g public.games%rowtype;
+begin
+  perform private.check_code(p_tid, p_code);
+  select * into g from public.games where id = p_game_id and tournament_id = p_tid;
+  if not found then
+    return;  -- すでに消えている
+  end if;
+  if g.undo_hash is null or g.undo_hash <> encode(extensions.digest(coalesce(p_undo_token, ''), 'sha256'), 'hex') then
+    raise exception 'この対局は、登録した端末からしか取り消せません';
+  end if;
+  if g.created_at < now() - interval '5 minutes' then
+    raise exception '登録から5分を過ぎたため取り消せません。主催者に修正を頼んでください';
+  end if;
+  delete from public.games where id = p_game_id;
+  perform private.bump(p_tid);
+end $$;
+
 -- チップ一括登録。未登録の人だけ登録される。
 -- 主催者パスフレーズ（p_admin_pass）が正しければ、登録済みの人も上書きする。
+drop function if exists public.set_chips(text, text, jsonb, text);
 create or replace function public.set_chips(
-  p_tid text, p_code text, p_entries jsonb, p_admin_pass text default null
+  p_tid text, p_code text, p_entries jsonb, p_admin_pass text default null, p_undo_token text default null
 ) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -407,7 +447,10 @@ begin
         skipped := skipped || to_jsonb(pid);
       end if;
     else
-      insert into public.chips (tournament_id, player_id, count) values (p_tid, pid, cnt);
+      insert into public.chips (tournament_id, player_id, count, undo_hash)
+      values (p_tid, pid, cnt,
+              case when p_undo_token is null or p_undo_token = '' then null
+                   else encode(extensions.digest(p_undo_token, 'sha256'), 'hex') end);
       inserted := inserted + 1;
     end if;
   end loop;
@@ -415,6 +458,29 @@ begin
     perform private.bump(p_tid);
   end if;
   return jsonb_build_object('inserted', inserted, 'updated', updated, 'skipped', skipped);
+end $$;
+
+-- チップ登録の取り消し（その回に新しく登録した分だけ・5分以内）
+create or replace function public.undo_chips(p_tid text, p_code text, p_undo_token text) returns int
+language plpgsql volatile security definer set search_path = '' as $$
+declare n int;
+begin
+  perform private.check_code(p_tid, p_code);
+  if coalesce(p_undo_token, '') = '' then
+    raise exception '取り消し用の情報がありません';
+  end if;
+  if exists (select 1 from public.chips where tournament_id = p_tid
+               and undo_hash = encode(extensions.digest(p_undo_token, 'sha256'), 'hex')
+               and created_at < now() - interval '5 minutes') then
+    raise exception '登録から5分を過ぎたため取り消せません。主催者に修正を頼んでください';
+  end if;
+  delete from public.chips where tournament_id = p_tid
+     and undo_hash = encode(extensions.digest(p_undo_token, 'sha256'), 'hex');
+  get diagnostics n = row_count;
+  if n > 0 then
+    perform private.bump(p_tid);
+  end if;
+  return n;
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -545,8 +611,10 @@ revoke all on function
   public.get_version(text, text),
   public.get_state(text, text),
   public.add_players(text, text, text[]),
-  public.add_game(text, text, text, text, jsonb),
-  public.set_chips(text, text, jsonb, text),
+  public.add_game(text, text, text, text, jsonb, uuid, text),
+  public.undo_game(text, text, uuid, text),
+  public.set_chips(text, text, jsonb, text, text),
+  public.undo_chips(text, text, text),
   public.verify_admin(text, text),
   public.admin_update_game(text, text, uuid, text, text, jsonb),
   public.admin_delete_game(text, text, uuid),
@@ -563,8 +631,10 @@ grant execute on function
   public.get_version(text, text),
   public.get_state(text, text),
   public.add_players(text, text, text[]),
-  public.add_game(text, text, text, text, jsonb),
-  public.set_chips(text, text, jsonb, text),
+  public.add_game(text, text, text, text, jsonb, uuid, text),
+  public.undo_game(text, text, uuid, text),
+  public.set_chips(text, text, jsonb, text, text),
+  public.undo_chips(text, text, text),
   public.verify_admin(text, text),
   public.admin_update_game(text, text, uuid, text, text, jsonb),
   public.admin_delete_game(text, text, uuid),

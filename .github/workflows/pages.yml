@@ -23,7 +23,7 @@ jobs:
       - name: Assemble site
         run: |
           mkdir -p _site
-          cp -r index.html manifest.webmanifest assets src _site/
+          cp -r index.html manifest.webmanifest sw.js assets src _site/
           touch _site/.nojekyll
           git rev-parse HEAD > _site/version.txt
       - name: Publish to gh-pages branch

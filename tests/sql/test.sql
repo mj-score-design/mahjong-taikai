@@ -131,6 +131,39 @@ begin
 end $$;
 select pg_temp.expect_error(format($f$select public.set_chips(%L,'1234','[]','wrong')$f$, (select v from _t where k='tid')), 'パスフレーズ');
 
+-- 再送しても1件・取り消し（登録した端末の鍵・5分以内）
+do $$
+declare
+  tid text := (select v from _t where k='tid');
+  gid uuid := gen_random_uuid();
+  res jsonb := jsonb_build_array(
+    jsonb_build_object('player_id', (select v from _t where k='p0'), 'score', 25000),
+    jsonb_build_object('player_id', (select v from _t where k='p1'), 'score', 25000),
+    jsonb_build_object('player_id', (select v from _t where k='p2'), 'score', 25000),
+    jsonb_build_object('player_id', (select v from _t where k='p4'), 'score', 25000));
+  n0 int := jsonb_array_length(public.get_state(tid, '1234')->'games');
+  r jsonb;
+begin
+  perform public.add_game(tid, '1234', '第9回戦', 'Z卓', res, gid, 'tok-1');
+  perform public.add_game(tid, '1234', '第9回戦', 'Z卓', res, gid, 'tok-1');  -- 再送
+  if jsonb_array_length(public.get_state(tid, '1234')->'games') <> n0 + 1 then raise exception 'retry duplicated'; end if;
+  begin
+    perform public.undo_game(tid, '1234', gid, 'wrong-token');
+    raise exception 'undo with wrong token succeeded';
+  exception when others then
+    if position('登録した端末' in sqlerrm) = 0 then raise; end if;
+  end;
+  perform public.undo_game(tid, '1234', gid, 'tok-1');
+  if jsonb_array_length(public.get_state(tid, '1234')->'games') <> n0 then raise exception 'undo failed'; end if;
+  perform public.undo_game(tid, '1234', gid, 'tok-1');  -- 2回目は何もしない
+
+  -- チップの取り消しは、その回に新しく登録した分だけ
+  r := public.set_chips(tid, '1234', jsonb_build_array(jsonb_build_object('player_id', (select v from _t where k='p4'), 'count', 7)), null, 'chip-tok');
+  if (r->>'inserted')::int <> 1 then raise exception 'chip insert %', r; end if;
+  if public.undo_chips(tid, '1234', 'chip-tok') <> 1 then raise exception 'chip undo'; end if;
+  if public.undo_chips(tid, '1234', 'chip-tok') <> 0 then raise exception 'chip undo twice'; end if;
+end $$;
+
 -- 主催者操作
 do $$
 declare tid text := (select v from _t where k='tid'); s jsonb;

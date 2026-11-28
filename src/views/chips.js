@@ -3,6 +3,7 @@ import { h, mount, toast, toastError, confirmSheet } from '../ui.js';
 import { api } from '../api.js';
 import { keypad, bindKeys } from '../keypad.js';
 import { fmtPt } from '../calc.js';
+import { outbox, newId, newToken, remainLabel } from '../outbox.js';
 
 const MAX_DIGITS = 3;
 
@@ -12,7 +13,12 @@ export function ChipsView(root, lv) {
   let active = null;
   let saving = false;
 
-  const registered = () => new Map(lv.state.chips.map((c) => [c.player_id, c.count ?? null]));
+  const registered = () => {
+    const m = new Map(lv.state.chips.map((c) => [c.player_id, c.count ?? null]));
+    for (const [pid, c] of lv.pendingChips) if (!m.has(pid)) m.set(pid, c);
+    return m;
+  };
+  const queued = () => lv.pendingChips;
   const val = (p) => (p.d === '' ? null : (p.neg ? -1 : 1) * Number(p.d));
   const editable = (pid) => !registered().has(pid) || lv.isAdmin;
 
@@ -115,6 +121,7 @@ export function ChipsView(root, lv) {
       const changed = v !== null && (!isReg || reg.get(p.id) !== v);
       let sub;
       if (changed || (p.id === active && v !== null)) sub = h('span', { class: 'v' + (v === 0 ? ' zero' : v < 0 ? ' minus' : ' plus') }, (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v));
+      else if (queued().has(p.id)) sub = h('small', { class: 'q' }, '送信待ち');
       else if (isReg) sub = h('small', null, lv.isAdmin && reg.get(p.id) !== null ? `✓ ${reg.get(p.id) > 0 ? '+' : ''}${reg.get(p.id)}` : '✓ 済');
       else if (pp && pp.neg) sub = h('span', { class: 'v minus' }, '−');
       else sub = null;
@@ -131,7 +138,31 @@ export function ChipsView(root, lv) {
     const activeName = active ? lv.playerName(active) : '';
     pad.update({ goLabel: '次の人', minusOn: p?.neg });
 
+    const waiting = outbox.items(lv.tid).filter((x) => x.kind === 'chips');
+    const recent = outbox.recent(lv.tid).filter((x) => x.kind === 'chips').slice(-1);
+    const notices = waiting.length || recent.length ? h('div', { class: 'notices' },
+      waiting.map((x) => h('div', { class: 'notice ' + (x.status === 'failed' ? 'ng' : 'wait') },
+        h('span', { class: 'grow' }, x.status === 'failed' ? `送信できませんでした：${x.error}` : `未送信：${x.label}（電波が戻ったら自動で送ります）`),
+        x.status === 'failed'
+          ? h('button', { class: 'btn small', onclick: () => outbox.discard(x.id) }, '破棄')
+          : h('button', { class: 'btn small', onclick: () => outbox.flush() }, '今すぐ送る'))),
+      recent.map((x) => h('div', { class: 'notice ok' },
+        h('span', { class: 'grow' }, `${x.label}を登録しました`),
+        h('button', {
+          class: 'btn small', onclick: async () => {
+            if (!(await confirmSheet({ title: `${x.label}の登録を取り消しますか？`, body: '取り消すと「未入力」に戻るので、入力し直してください。', ok: '取り消す', danger: true }))) return;
+            try {
+              await outbox.undo(x.id);
+              for (const e of x.args.entries) pending.set(e.player_id, { neg: e.count < 0, d: String(Math.abs(e.count)) });
+              await lv.refresh(true);
+              toast('取り消しました', { ms: 1800 });
+            } catch (e) { toastError(e); }
+          },
+        }, '取り消す', h('span', { class: 'remain', dataset: { sent: String(x.sentAt) } }, ` ${remainLabel(x.sentAt)}`)))),
+    ) : null;
+
     mount(root,
+      notices,
       h('div', { class: 'chip-sum' },
         h('div', { class: 'box ' + (!totalKnown ? '' : total === 0 ? 'ok' : 'ng') },
           h('span', null, totalKnown ? (entries.length ? '合計' : '合計（0でOK）') : '今回の合計'),
@@ -168,13 +199,20 @@ export function ChipsView(root, lv) {
     saving = true;
     render();
     try {
-      const r = await api.setChips(lv.tid, lv.code, entries, needsAdmin ? lv.adminPass : null);
+      if (needsAdmin) {
+        // 主催者による修正は、その場で送る（電波が必要）
+        const r = await api.setChips(lv.tid, lv.code, entries, lv.adminPass);
+        toast(`${r.inserted + r.updated}人分を登録しました`);
+      } else {
+        const res = await outbox.submit({
+          id: newId(), tid: lv.tid, code: lv.code, kind: 'chips', token: newToken(),
+          label: `チップ ${entries.length}人分`, args: { entries },
+        });
+        toast(res === 'sent' ? `${entries.length}人分を登録しました` : 'この端末に保存しました。電波が戻ったら自動で送ります', { ms: 4000 });
+      }
       pending.clear();
       await lv.refresh(true);
       active = firstOpen();
-      const msg = [`${r.inserted + r.updated}人分を登録しました`];
-      if (r.skipped.length) msg.push(`${r.skipped.length}人は先に別の人が登録済みでした`);
-      toast(msg.join('。'), { ms: 4000 });
     } catch (e) {
       toastError(e);
     } finally {
@@ -183,10 +221,18 @@ export function ChipsView(root, lv) {
     }
   }
 
+  const tick = setInterval(() => {
+    for (const el of root.querySelectorAll('.remain[data-sent]')) {
+      const sent = Number(el.dataset.sent);
+      if (Date.now() - sent >= 5 * 60 * 1000) { render(); return; }
+      el.textContent = ` ${remainLabel(sent)}`;
+    }
+  }, 1000);
+
   active = firstOpen();
   render();
   return {
     update: render,
-    destroy: () => { unbind(); root.classList.remove('fit'); },
+    destroy: () => { unbind(); clearInterval(tick); root.classList.remove('fit'); },
   };
 }

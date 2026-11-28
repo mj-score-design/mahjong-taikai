@@ -1,5 +1,6 @@
 // 端末内の記憶（合言葉・自分の名前・主催者ログイン）と、大会データの自動更新
 import { api } from './api.js';
+import { outbox } from './outbox.js';
 
 const SKEY = 'mj-sessions-v1';
 
@@ -59,6 +60,8 @@ export class LiveTournament {
   }
   emit() { for (const fn of this.listeners) fn(this); }
 
+  get cacheKey() { return `mj-cache-${this.tid}`; }
+
   async load() {
     try {
       this.state = await api.getState(this.tid, this.readCode);
@@ -67,10 +70,21 @@ export class LiveTournament {
       if (e.code === '28P01' && this.adminPass) {
         sessions.set(this.tid, { adminPass: null });
         this.state = await api.getState(this.tid, this.code);
+      } else if ((e.code === 'network' || e.code === 'server') && !this.state) {
+        // 圏外で開いたときは、前回この端末に保存した内容で動かす（入力は送信待ちに入る）
+        let cached = null;
+        try { cached = JSON.parse(localStorage.getItem(this.cacheKey)); } catch { /* なし */ }
+        if (!cached) throw e;
+        this.state = cached;
+        this.version = cached.tournament.version;
+        this.error = e;
+        this.emit();
+        return this.state;
       } else {
         throw e;
       }
     }
+    try { localStorage.setItem(this.cacheKey, JSON.stringify(this.state)); } catch { /* 容量不足 */ }
     this.version = this.state.tournament.version;
     this.lastSync = Date.now();
     this.error = null;
@@ -96,8 +110,30 @@ export class LiveTournament {
     }
   }
 
+  /** 送信待ちの対局も含めた一覧（入力画面で「入力済みの卓・人」を判断するため） */
+  get viewGames() {
+    const games = this.state?.games ?? [];
+    const ids = new Set(games.map((g) => g.id));
+    // 送信待ちと、送ったばかりでまだ最新データに反映されていない対局も含める（表示がちらつかないように）
+    const local = [...outbox.items(this.tid), ...outbox.recent(this.tid)];
+    const pending = local.filter((x) => x.kind === 'game' && !ids.has(x.id)).map((x) => ({
+      id: x.id, round_label: x.args.round, table_label: x.args.table, created_at: new Date(x.queuedAt ?? x.sentAt).toISOString(),
+      results: x.args.results.map((r) => ({ player_id: r.player_id })), pending: true,
+    }));
+    return [...games, ...pending];
+  }
+
+  /** 送信待ちのチップ（playerId → 枚数） */
+  get pendingChips() {
+    const m = new Map();
+    for (const x of outbox.items(this.tid)) if (x.kind === 'chips') for (const e of x.args.entries) m.set(e.player_id, e.count);
+    return m;
+  }
+
   start() {
     this.stop();
+    this.unsubOutbox = outbox.subscribe(() => { this.emit(); this.refresh(); });
+    outbox.flush();
     this.timer = setInterval(() => {
       if (document.visibilityState === 'visible') this.refresh();
     }, POLL_MS);
@@ -105,6 +141,8 @@ export class LiveTournament {
   }
 
   stop() {
+    this.unsubOutbox?.();
+    this.unsubOutbox = null;
     clearInterval(this.timer);
     this.timer = null;
     document.removeEventListener('visibilitychange', this.onVis);
