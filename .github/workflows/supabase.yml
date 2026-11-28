@@ -1,0 +1,114 @@
+# Supabase の自動セットアップ・自動更新
+#  - リポジトリの Secret「SUPABASE_ACCESS_TOKEN」が登録されていれば動く（なければ何もしない）
+#  - プロジェクト「mahjong-taikai」がなければ東京リージョンに無料プランで作成
+#  - supabase/schema.sql をデータベースに適用（何度流しても安全な作り）
+#  - 接続情報（URL と公開キー）を src/config.js に書き込み、サイトを再公開
+#  - 結果は supabase/setup-status.txt に記録
+name: Supabase setup
+on:
+  push:
+    branches: [main]
+    paths: ['supabase/**', '.github/workflows/supabase.yml', '.github/supabase-trigger']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: supabase
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.cfg.outputs.changed }}
+    env:
+      TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      API: https://api.supabase.com/v1
+      NAME: mahjong-taikai
+      REGION: ap-northeast-1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Check token
+        id: tok
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "SUPABASE_ACCESS_TOKEN が未登録のためスキップ"; echo "skip=1" >> $GITHUB_OUTPUT
+          fi
+      - name: Find or create project
+        id: proj
+        if: steps.tok.outputs.skip != '1'
+        run: |
+          set -euo pipefail
+          call() { curl -sS -w '\n%{http_code}' -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" "$@"; }
+          body() { sed '$d'; }
+          projects=$(call "$API/projects" | body)
+          ref=$(echo "$projects" | jq -r --arg n "$NAME" '[.[] | select(.name == $n)][0].id // empty')
+          if [ -z "$ref" ]; then
+            org=$(call "$API/organizations" | body | jq -r '.[0].id // empty')
+            [ -n "$org" ] || { echo "組織が見つかりません" | tee status.txt; exit 1; }
+            pass=$(openssl rand -base64 30 | tr -dc 'A-Za-z0-9' | head -c 32)
+            payload=$(jq -n --arg n "$NAME" --arg o "$org" --arg r "$REGION" --arg p "$pass" \
+              '{name:$n, organization_id:$o, region:$r, db_pass:$p, plan:"free"}')
+            res=$(call -X POST "$API/projects" -d "$payload")
+            code=$(echo "$res" | tail -n1)
+            if [ "$code" -ge 300 ]; then
+              echo "プロジェクト作成に失敗 (HTTP $code): $(echo "$res" | body)" | tee status.txt; exit 1
+            fi
+            ref=$(echo "$res" | body | jq -r '.id')
+            echo "プロジェクトを作成しました: $ref"
+          fi
+          echo "ref=$ref" >> $GITHUB_OUTPUT
+          for i in $(seq 1 60); do
+            st=$(call "$API/projects/$ref" | body | jq -r '.status')
+            echo "status: $st"
+            [ "$st" = "ACTIVE_HEALTHY" ] && break
+            if [ "$st" = "INACTIVE" ] || [ "$st" = "PAUSED" ]; then
+              call -X POST "$API/projects/$ref/restore" >/dev/null || true
+            fi
+            sleep 10
+          done
+          [ "$st" = "ACTIVE_HEALTHY" ] || { echo "プロジェクトが起動しません（状態: $st）" | tee status.txt; exit 1; }
+      - name: Apply schema.sql
+        if: steps.tok.outputs.skip != '1'
+        run: |
+          set -euo pipefail
+          ref=${{ steps.proj.outputs.ref }}
+          for i in 1 2 3 4 5 6; do
+            res=$(curl -sS -w '\n%{http_code}' -X POST "$API/projects/$ref/database/query" \
+              -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+              -d "$(jq -n --rawfile q supabase/schema.sql '{query:$q}')")
+            code=$(echo "$res" | tail -n1)
+            [ "$code" -lt 300 ] && { echo "$res" | sed '$d' | tail -c 300; exit 0; }
+            echo "retry ($code): $(echo "$res" | sed '$d' | head -c 500)"
+            sleep 15
+          done
+          echo "SQLの適用に失敗: $(echo "$res" | sed '$d' | head -c 500)" | tee status.txt; exit 1
+      - name: Write config.js
+        id: cfg
+        if: steps.tok.outputs.skip != '1'
+        run: |
+          set -euo pipefail
+          ref=${{ steps.proj.outputs.ref }}
+          keys=$(curl -sS -H "Authorization: Bearer $TOKEN" "$API/projects/$ref/api-keys?reveal=false")
+          key=$(echo "$keys" | jq -r '([.[] | select(.type == "publishable")][0].api_key) // ([.[] | select(.name == "anon")][0].api_key) // empty')
+          [ -n "$key" ] || { echo "公開キーを取得できません" | tee status.txt; exit 1; }
+          url="https://$ref.supabase.co"
+          # 疎通確認（ping 関数）
+          curl -fsS -X POST "$url/rest/v1/rpc/ping" -H "apikey: $key" -H "Content-Type: application/json" -d '{}' >/dev/null \
+            || { echo "データベース関数に接続できません" | tee status.txt; exit 1; }
+          sed -i "s|^export const SUPABASE_URL = .*|export const SUPABASE_URL = '$url';|; s|^export const SUPABASE_KEY = .*|export const SUPABASE_KEY = '$key';|" src/config.js
+          echo "OK $(date -u +%FT%TZ) project=$ref" > status.txt
+          if git diff --quiet src/config.js; then echo "changed=0" >> $GITHUB_OUTPUT; else echo "changed=1" >> $GITHUB_OUTPUT; fi
+      - name: Save status and config
+        if: always() && steps.tok.outputs.skip != '1'
+        run: |
+          [ -f status.txt ] || echo "失敗（詳細はActionsのログ）$(date -u +%FT%TZ)" > status.txt
+          mv status.txt supabase/setup-status.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add supabase/setup-status.txt src/config.js
+          git diff --cached --quiet || { git commit -m "Supabase セットアップ結果を更新 [skip ci]"; git push; }
+  deploy:
+    needs: setup
+    if: needs.setup.outputs.changed == '1'
+    uses: ./.github/workflows/pages.yml
