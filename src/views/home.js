@@ -84,7 +84,16 @@ export function CreateView(root) {
 }
 
 /** 招待URLの貼り付け、または大会ID＋合言葉で参加 */
-export function JoinView(root, { tid, error } = {}) {
+export function JoinView(root, { tid, error, gone } = {}) {
+  if (gone) {
+    // 大会が削除された：合言葉を入れても開けないので案内だけ
+    add(root, h('div', { class: 'empty' },
+      h('p', { style: { fontSize: '19px', fontWeight: 700, color: 'var(--ink)' } }, error || 'この大会は見つかりません'),
+      h('p', null, '大会が削除されたか、URLが間違っています。'),
+      h('a', { class: 'btn primary', href: '#/' }, 'トップへ')));
+    sessions.remove(tid);
+    return {};
+  }
   const idIn = h('input', { class: 'input', placeholder: '招待URL、または大会ID', value: tid ?? '', autocomplete: 'off' });
   const codeIn = h('input', { class: 'input', placeholder: '合言葉', autocomplete: 'off', inputmode: 'text' });
   const err = h('p', { class: 'error-text' }, error ?? '');

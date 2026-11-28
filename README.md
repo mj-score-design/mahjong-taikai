@@ -45,10 +45,16 @@
 3. Project Settings → API の **Project URL** と **Publishable key**（または anon public key）を `src/config.js` に記入
 4. GitHub の Settings → Pages で Source を「GitHub Actions」にする
 
-## 開発
+## テスト
 
-```sh
-npm test                 # ポイント計算のテスト
-bash tests/sql/run.sh    # データベース関数のテスト（PostgreSQL が必要）
-python3 -m http.server 8123 & python3 tests/e2e.py   # ブラウザ操作の通しテスト（Playwright）
-```
+| 種類 | コマンド | 内容 |
+| --- | --- | --- |
+| 計算 | `npm test` | ウマ・オカ・同点・チップ、通信エラーの分類 |
+| データベース | `bash tests/sql/run.sh` | 正常系（test.sql）と攻撃・異常系（attack.sql）：他大会への干渉、取り消しの権限と期限、二重登録、不正な値、内部関数・表への直接アクセス |
+| QRコード | `python3 tests/qr_check.py` | 生成したQRをOpenCVで読み取り |
+| 通し操作 | `tests/e2e.py` | 大会作成〜入力〜取り消し〜圏外〜チップ〜順位表〜参加者の権限 |
+| 異常系 | `tests/e2e_edge.py` | 複数端末の同時入力、返事が途切れた入力の取り消し、合言葉・パスフレーズ変更、大会削除 など13項目 |
+| 画面サイズ | `tests/viewports.py` | 320〜768px幅で、はみ出し・重なり・押しにくいボタンがないか |
+
+`tests/localstack.py` は、ローカルの PostgreSQL の本物の関数を PostgREST と同じHTTPステータスで返す簡易サーバーです（本番と同じ条件で画面テストができる）。
+main への push ごとに GitHub Actions が、テスト → 公開 → 本番サイトでの通し操作・異常系テスト → 本番データベースへの直接アクセスが拒否されることの確認、まで自動で行います。

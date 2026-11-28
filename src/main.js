@@ -104,8 +104,9 @@ async function renderTournament(tid, sub, query) {
       const lv = live;
       live = null;
       if (e.code === '28P01' || (e.code === 'MJ404' || e.code === 'P0002')) {
+        const gone = e.code !== '28P01';
         sessions.set(tid, { code: null });
-        renderSimple('join:' + tid, '大会に参加', JoinView, { tid, error: e.message });
+        renderSimple('join:' + tid, gone ? '大会が見つかりません' : '大会に参加', JoinView, { tid, error: e.message, gone });
       } else {
         mount(app, appbar({ title: '読み込めませんでした', back: '/' }),
           h('main', { class: 'no-tabs' }, h('div', { class: 'empty' }, h('p', null, e.message),
@@ -145,8 +146,9 @@ async function renderTournament(tid, sub, query) {
       destroyCurrent();
       lv.stop();
       live = null;
+      const gone = lv.error.code !== '28P01';
       sessions.set(lv.tid, { code: null });
-      renderSimple('join:' + lv.tid, '大会に参加', JoinView, { tid: lv.tid, error: msg });
+      renderSimple('join:' + lv.tid, gone ? '大会が見つかりません' : '大会に参加', JoinView, { tid: lv.tid, error: msg, gone });
       return;
     }
     // 主催者ログイン／解除で見られる画面が変わったら作り直す

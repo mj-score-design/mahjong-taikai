@@ -112,10 +112,12 @@ try:
         register(B)
         B.wait_for_selector(".done-box")
         register(C)
-        C.wait_for_selector(".toast.error")
-        expect(C.locator(".toast.error")).to_contain_text("すでに入力されています")
-        expect(C.locator(".srow")).to_have_count(4)  # 点数画面のまま
+        C.wait_for_selector(".sheet")
+        expect(C.locator(".sheet")).to_contain_text("すでに入力されています")
         C.screenshot(path=f"{OUT}/01_dup_blocked.png")
+        C.locator(".sheet").get_by_role("button", name="入力をやめて戻る").click()
+        C.wait_for_selector(".cell.table")
+        expect(C.locator(".cell.table", has_text="A卓")).to_contain_text("入力済み")
         assert len(admin_state(tid)["games"]) == 1
 
         # ---- 2. 参加者が修正用URLを開く ----
@@ -317,6 +319,7 @@ try:
         rpc("admin_delete_tournament", {"p_tid": tid, "p_pass": ADMIN2})
         created.remove(tid)
         B.wait_for_selector("text=この大会は削除されました", timeout=20000)
+        expect(B.get_by_role("link", name="トップへ")).to_be_visible()
         B.screenshot(path=f"{OUT}/04_deleted.png")
         b.close()
 finally:

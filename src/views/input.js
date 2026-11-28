@@ -377,7 +377,15 @@ export function InputView(root, lv, query) {
       doneShown = false;
       lv.refresh(true);
     } catch (e) {
-      toastError(e);
+      if (e.code === 'MJ409') {
+        // 別の端末で先に入力されていた：やめるか、直して登録するかを選んでもらう
+        saving = false;
+        lv.refresh(true);
+        const stop = await confirmSheet({ title: 'この対局はすでに入力されています', body: e.message, ok: '入力をやめて戻る' });
+        if (stop) { resetForNext(); return; }
+      } else {
+        toastError(e);
+      }
     } finally {
       saving = false;
       if (root.isConnected) render();

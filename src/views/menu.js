@@ -53,6 +53,13 @@ function inviteBox(lv) {
   );
 }
 
+/** 貼り付けた1行から、箇条書きの記号や「1.」「2)」などの番号だけを取り除く（名前の先頭の数字は残す） */
+export function cleanListLine(line) {
+  return String(line)
+    .replace(/^\s*(?:[・•\-*＊－‐]|[0-9０-９]+\s*[.)、．）:：])\s*/, '')
+    .trim();
+}
+
 function bulkAdd(lv, { onDone } = {}) {
   const ta = h('textarea', { class: 'input', placeholder: '山田太郎\n佐藤花子\n鈴木一郎\n…（1行に1人）' });
   const count = h('span', { class: 'muted small' });
@@ -66,7 +73,7 @@ function bulkAdd(lv, { onDone } = {}) {
     class: 'stack',
     onsubmit: async (e) => {
       e.preventDefault();
-      const names = ta.value.split(/\r?\n/).map((s) => s.replace(/^[\s・\-*\d.、)）]+/, '').trim()).filter(Boolean);
+      const names = ta.value.split(/\r?\n/).map(cleanListLine).filter(Boolean);
       if (!names.length) { toast('名前を1行に1人ずつ入力してください'); return; }
       btn.disabled = true;
       try {
