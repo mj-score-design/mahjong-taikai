@@ -78,7 +78,7 @@ main.no-tabs { padding-bottom: calc(env(safe-area-inset-bottom) + 32px); }
 main.fit {
   display: flex; flex-direction: column;
   height: calc(100dvh - var(--header-h) - env(safe-area-inset-top) - var(--tabbar-h) - env(safe-area-inset-bottom));
-  padding-bottom: 10px; padding-top: 10px; overflow: hidden;
+  padding-bottom: 10px; padding-top: 10px; overflow-y: auto;
 }
 main.fit.no-tabs { height: calc(100dvh - var(--header-h) - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
 
@@ -194,7 +194,7 @@ textarea.input { min-height: 160px; line-height: 1.6; }
 .tour-link strong { display: block; font-size: 18px; }
 
 /* ---------- 入力ウィザード共通 ---------- */
-.steps { display: flex; gap: 6px; margin-bottom: 10px; flex: none; }
+.steps { display: flex; gap: 6px; margin-bottom: 8px; flex: none; }
 .steps button {
   flex: 1; border: 0; border-radius: 8px; padding: 6px 4px; min-height: 40px;
   background: var(--surface); color: var(--muted); font-size: 14px; font-weight: 700; line-height: 1.2;
@@ -251,10 +251,10 @@ textarea.input { min-height: 160px; line-height: 1.6; }
 .slot.next { border-color: var(--green); border-width: 2px; }
 
 /* 点数入力 */
-.score-rows { display: flex; flex-direction: column; gap: 6px; flex: 1 1 auto; min-height: 0; max-height: 400px; }
+.score-rows { display: flex; flex-direction: column; gap: 6px; flex: none; }
 .srow {
   display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 10px;
-  flex: 1 1 0; min-height: 60px; max-height: 92px; padding: 4px 14px 4px 6px; border-radius: var(--radius-s);
+  flex: none; height: clamp(50px, 8dvh, 84px); padding: 4px 14px 4px 6px; border-radius: var(--radius-s);
   border: 1.5px solid var(--line); background: var(--bg); text-align: left; width: 100%;
 }
 .srow.active { border-color: var(--green); border-width: 2.5px; background: var(--green-tint); }
@@ -270,12 +270,12 @@ textarea.input { min-height: 160px; line-height: 1.6; }
 @keyframes blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .srow .caret { animation: none; } }
 .sum-warn { flex: none; margin-top: 6px; padding: 8px 12px; border-radius: var(--radius-s); background: #fdecea; color: var(--danger); font-weight: 700; font-size: 15px; text-align: center; }
-.spacer { flex: 0 1 auto; min-height: 10px; }
+.spacer { flex: 1 1 auto; min-height: 6px; }
 
 /* 牌のテンキー */
 .keypad { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; flex: none; }
 .key {
-  min-height: 56px; border: 1px solid var(--tile-shade); border-radius: 9px;
+  min-height: clamp(46px, 7.2dvh, 60px); border: 1px solid var(--tile-shade); border-radius: 9px;
   background: linear-gradient(180deg, #fffdf8 0%, var(--tile) 65%, var(--tile-shade) 100%);
   color: var(--ink);
   font-family: var(--num); font-size: 28px; font-weight: 700;
@@ -291,8 +291,8 @@ textarea.input { min-height: 160px; line-height: 1.6; }
 .key.go:active { box-shadow: 0 1px 0 var(--green-deep); }
 .key.wide { grid-column: span 2; }
 .keypad.compact { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
-.keypad.compact .key { min-height: 48px; font-size: 24px; }
-.keypad.compact .key.go { grid-row: auto; grid-column: 1 / -1; min-height: 48px; }
+.keypad.compact .key { min-height: clamp(42px, 6.2dvh, 50px); font-size: 24px; }
+.keypad.compact .key.go { grid-row: auto; grid-column: 1 / -1; min-height: clamp(42px, 6.2dvh, 50px); }
 .grid.c5 { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .grid.c5 .cell { min-height: 46px; font-size: 13.5px; padding: 3px 2px; letter-spacing: -.02em; }
 .grid.c5 .ctile .v { font-size: 18px; }

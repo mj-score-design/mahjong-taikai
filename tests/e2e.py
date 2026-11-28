@@ -129,6 +129,19 @@ try:
         expect(page.locator(".srow").nth(3)).to_contain_text("9,000")
         expect(page.locator(".srow").nth(3)).to_contain_text("自動計算")
         shot(page, "08_step_scores_auto", no_scroll=True)
+        # Safariでツールバーが出ている高さ（約650px）でも行とキーが重ならない
+        page.set_viewport_size({"width": 390, "height": 650})
+        page.wait_for_timeout(200)
+        overlap = page.evaluate("""() => {
+          const rows = [...document.querySelectorAll('.srow')].map(e => e.getBoundingClientRect());
+          const pad = document.querySelector('.keypad').getBoundingClientRect();
+          const tab = document.querySelector('.tabbar').getBoundingClientRect();
+          return rows.some(r => r.bottom > pad.top + 1) || pad.bottom > tab.top + 1;
+        }""")
+        if overlap:
+            errors.append("低い画面で点数の行・テンキー・タブが重なっている")
+        shot(page, "08b_short_screen", no_scroll=True)
+        page.set_viewport_size({"width": 390, "height": 844})
         go_key(page)  # 確認へ
         expect(page.locator(".srow").nth(0)).to_contain_text("+62.0pt")
         shot(page, "09_step_confirm", no_scroll=True)
