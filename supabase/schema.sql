@@ -15,6 +15,10 @@ create extension if not exists pgcrypto with schema extensions;
 create schema if not exists private;
 revoke all on schema private from public;
 
+-- エラーコードについて：PostgREST は P0001 以外の P0xxx を HTTP 500 にしてしまうため、
+-- 「大会が見つからない」は MJ404、「二重登録」は MJ409 という独自コードにしている（HTTP 400 で返る）。
+-- 合言葉・パスフレーズ違いは 28P01（HTTP 403）。
+
 -- ---------------------------------------------------------------------
 -- テーブル
 -- ---------------------------------------------------------------------
@@ -112,7 +116,7 @@ declare t public.tournaments%rowtype;
 begin
   select * into t from public.tournaments where id = p_tid;
   if not found then
-    raise exception '大会が見つかりません' using errcode = 'P0002';
+    raise exception '大会が見つかりません' using errcode = 'MJ404';
   end if;
   -- 参加者の合言葉（軽いSHA-256）を先に照合し、毎回の重いbcryptを避ける
   if t.code_hash = private.code_hash(p_tid, p_code) then
@@ -130,7 +134,7 @@ declare h text;
 begin
   select admin_hash into h from public.tournaments where id = p_tid;
   if not found then
-    raise exception '大会が見つかりません' using errcode = 'P0002';
+    raise exception '大会が見つかりません' using errcode = 'MJ404';
   end if;
   if h is distinct from extensions.crypt(coalesce(p_pass, ''), h) then
     raise exception '主催者パスフレーズが違います' using errcode = '28P01';
@@ -237,7 +241,7 @@ begin
        and r.player_id = any(ids);
     if dup is not null then
       raise exception '%さんは%ですでに入力されています。同じ対局を2回登録していないか確認してください', dup, rnd
-        using errcode = 'P0003';
+        using errcode = 'MJ409';
     end if;
   end if;
   delete from public.game_results where game_id = p_game_id;

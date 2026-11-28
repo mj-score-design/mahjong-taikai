@@ -90,7 +90,7 @@ try:
             c.route(re.compile(r"fonts\.(googleapis|gstatic)\.com"), lambda r: r.abort())
             pg = c.new_page()
             pg.on("pageerror", lambda e: errors.append(f"{label}: {e}"))
-            pg.on("console", lambda m: errors.append(f"{label}: {m.text}") if m.type == "error" and not re.search(r"fonts|ERR_FAILED|ERR_INTERNET_DISCONNECTED|status of 400|status of 404", m.text) else None)
+            pg.on("console", lambda m: errors.append(f"{label}: {m.text}") if m.type == "error" and not re.search(r"fonts|ERR_FAILED|ERR_INTERNET_DISCONNECTED|status of 40[0-9]", m.text) else None)
             return c, pg
 
         players = [f"P{i}" for i in range(1, 10)]  # 9人 → 2卓

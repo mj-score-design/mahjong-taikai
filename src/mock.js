@@ -41,7 +41,7 @@ function validateRules(r) {
 
 function getT(db, tid) {
   const t = db.tournaments[tid];
-  if (!t) fail('大会が見つかりません', 'P0002');
+  if (!t) fail('大会が見つかりません', 'MJ404');
   return t;
 }
 function checkCode(db, tid, code) {
@@ -65,7 +65,7 @@ function checkDupInRound(t, round, results, selfId) {
     if (g.id === selfId || g.round_label !== round) continue;
     for (const r of g.results) if (ids.has(r.player_id)) dup.add(t.players.find((p) => p.id === r.player_id)?.name);
   }
-  if (dup.size) fail(`${[...dup].join('、')}さんは${round}ですでに入力されています。同じ対局を2回登録していないか確認してください`, 'P0003');
+  if (dup.size) fail(`${[...dup].join('、')}さんは${round}ですでに入力されています。同じ対局を2回登録していないか確認してください`, 'MJ409');
 }
 
 function validateResults(t, results) {

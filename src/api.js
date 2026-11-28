@@ -1,7 +1,7 @@
 // サーバー（Supabase の RPC）呼び出し。設定が空なら端末内のお試しバックエンドを使う。
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { createMockBackend } from './mock.js';
-import { ApiError } from './errors.js';
+import { ApiError, isTemporary } from './errors.js';
 
 export { ApiError };
 
@@ -24,7 +24,7 @@ async function supabaseRpc(fn, args) {
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) {
-    if (res.status >= 500 || res.status === 0) {
+    if (isTemporary(res.status, data)) {
       throw new ApiError('サーバーが応答しません。少し待ってからもう一度お試しください', 'server');
     }
     throw new ApiError(data?.message || `エラーが発生しました（${res.status}）`, data?.code);

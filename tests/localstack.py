@@ -27,6 +27,23 @@ for line in out.strip().splitlines():
     sig[name] = list(zip(json.loads(names or "[]"), json.loads(types or "[]")))
 
 
+def pgrst_status(code):
+    """PostgREST の SQLSTATE → HTTP ステータス対応（本番と同じ動きを再現）"""
+    if code == "P0001": return 400
+    if code.startswith("P0"): return 500
+    if code == "28P01": return 403
+    if code.startswith("28"): return 403
+    if code == "42501": return 401
+    if code in ("42883", "42P01"): return 404
+    if code.startswith("08"): return 503
+    if code.startswith(("09", "55", "57", "58", "F0", "HV", "XX")): return 500
+    if code.startswith("23"): return 409 if code in ("23505", "23503") else 400
+    if code.startswith("25"): return 500
+    if code.startswith("53"): return 503
+    if code.startswith("54"): return 413
+    return 400
+
+
 def call(fn, body):
     if fn not in sig:
         return 404, {"message": f"function {fn} not found", "code": "PGRST202"}
@@ -47,7 +64,7 @@ def call(fn, body):
     if r.returncode != 0:
         m = re.search(r"ERROR:\s+([0-9A-Z]{5}):\s+(.*)", r.stderr)
         code, msg = (m.group(1), m.group(2).strip()) if m else ("XX000", r.stderr.strip())
-        return 400, {"message": msg, "code": code}
+        return pgrst_status(code), {"message": msg, "code": code}
     return 200, json.loads(r.stdout.strip().splitlines()[-1])
 
 

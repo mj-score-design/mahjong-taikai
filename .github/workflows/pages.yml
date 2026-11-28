@@ -104,7 +104,6 @@ jobs:
         run: |
           mkdir -p shots && cd shots
           echo "$(date -u +%FT%TZ) ${{ job.status }} $(git -C .. rev-parse --short HEAD)" > status.txt
-          rm -rf edge/*.png 2>/dev/null || true
           git init -q -b test-results
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

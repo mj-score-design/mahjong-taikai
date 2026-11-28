@@ -103,7 +103,7 @@ async function renderTournament(tid, sub, query) {
     } catch (e) {
       const lv = live;
       live = null;
-      if (e.code === '28P01' || e.code === 'P0002') {
+      if (e.code === '28P01' || (e.code === 'MJ404' || e.code === 'P0002')) {
         sessions.set(tid, { code: null });
         renderSimple('join:' + tid, '大会に参加', JoinView, { tid, error: e.message });
       } else {
@@ -140,8 +140,8 @@ async function renderTournament(tid, sub, query) {
   const view = View(main, lv, query);
   const unsub = lv.subscribe(() => {
     // 開いている間に大会が削除された・合言葉が変わった
-    if (lv.error && (lv.error.code === 'P0002' || (lv.error.code === '28P01' && !lv.adminPass))) {
-      const msg = lv.error.code === 'P0002' ? 'この大会は削除されました' : '合言葉が変更されました。主催者から新しい招待URLをもらってください';
+    if (lv.error && ((lv.error.code === 'MJ404' || lv.error.code === 'P0002') || (lv.error.code === '28P01' && !lv.adminPass))) {
+      const msg = (lv.error.code === 'MJ404' || lv.error.code === 'P0002') ? 'この大会は削除されました' : '合言葉が変更されました。主催者から新しい招待URLをもらってください';
       destroyCurrent();
       lv.stop();
       live = null;
