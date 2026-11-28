@@ -65,7 +65,11 @@ begin
   insert into _t values ('g1', gid);
   if public.get_version(tid, '1234') <= v1 then raise exception 'version not bumped'; end if;
   s := public.get_state(tid, '1234');
+  if s->>'role' <> 'player' then raise exception 'role %', s->>'role'; end if;
   if jsonb_array_length(s->'games') <> 1 then raise exception 'games %', s->'games'; end if;
+  if s->'games'->0->'results'->0 ? 'score' then raise exception 'player must not see scores'; end if;
+  s := public.get_state(tid, 'admin-pass-123');
+  if s->>'role' <> 'admin' then raise exception 'role %', s->>'role'; end if;
   if (s->'games'->0->'results'->0->>'score')::int <> 42000 then raise exception 'seat order broken'; end if;
 end $$;
 
@@ -114,6 +118,8 @@ begin
     jsonb_build_object('player_id', (select v from _t where k='p0'), 'count', 4)), 'admin-pass-123');
   if (r->>'updated')::int <> 1 then raise exception 'chips3 %', r; end if;
   s := public.get_state(tid, '1234');
+  if s->'chips'->0 ? 'count' then raise exception 'player must not see chip counts'; end if;
+  s := public.get_state(tid, 'admin-pass-123');
   if (select (c->>'count')::int from jsonb_array_elements(s->'chips') c where c->>'player_id' = (select v from _t where k='p0')) <> 4 then
     raise exception 'chip not updated';
   end if;
@@ -130,7 +136,7 @@ begin
     jsonb_build_object('player_id', (select v from _t where k='p1'), 'score', 30000),
     jsonb_build_object('player_id', (select v from _t where k='p2'), 'score', 20000),
     jsonb_build_object('player_id', (select v from _t where k='p4'), 'score', 10000)));
-  s := public.get_state(tid, '1234');
+  s := public.get_state(tid, 'admin-pass-123');
   if s->'games'->0->>'table_label' <> 'B卓' then raise exception 'update failed'; end if;
   perform public.admin_rename_player(tid, 'admin-pass-123', (select v from _t where k='p3')::uuid, '田中改');
   perform public.admin_delete_player(tid, 'admin-pass-123', (select v from _t where k='p3')::uuid);  -- 対局から外れたので削除可

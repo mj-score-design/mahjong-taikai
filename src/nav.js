@@ -32,7 +32,7 @@ export async function ensureAdmin(lv) {
   if (!pass) return null;
   try {
     await api.verifyAdmin(lv.tid, pass);
-    lv.setAdmin(pass);
+    await lv.setAdmin(pass);
     toast('主催者としてログインしました');
     return pass;
   } catch (e) {

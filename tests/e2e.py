@@ -1,14 +1,20 @@
-"""お試しモードでの通し操作テスト（スマホ画面サイズ）。
-使い方: python3 -m http.server 8123 を起動した状態で python3 tests/e2e.py [出力先ディレクトリ]
+"""スマホ画面での通し操作テスト。
+ローカル: python3 -m http.server 8123 を起動して python3 tests/e2e.py [出力先]
+本番:    LIVE=1 BASE=https://.../ python tests/e2e.py [出力先]（作ったテスト大会は最後に削除）
 """
 import sys, os, re, json, time, urllib.request
+import numpy as np
 from playwright.sync_api import sync_playwright, expect
 
 BASE = os.environ.get("BASE", "http://localhost:8123/")
-LIVE = os.environ.get("LIVE") == "1"   # 本番（Supabase）に対して実行するとき
+LIVE = os.environ.get("LIVE") == "1"
+OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/shots"
 TNAME = f"自動テスト {time.strftime('%m%d-%H%M%S')}" if LIVE else "テスト月例大会"
 ADMIN = "secret-pass-2026"
+os.makedirs(OUT, exist_ok=True)
+errors = []
 created = {}
+
 
 def rpc(fn, args):
     cfg = open(os.path.join(os.path.dirname(__file__), "..", "src", "config.js"), encoding="utf-8").read()
@@ -16,54 +22,59 @@ def rpc(fn, args):
     key = re.search(r"SUPABASE_KEY = '([^']*)'", cfg).group(1)
     req = urllib.request.Request(f"{url}/rest/v1/rpc/{fn}", data=json.dumps(args).encode(),
                                  headers={"apikey": key, "Content-Type": "application/json"}, method="POST")
-    return urllib.request.urlopen(req, timeout=20).read()
-OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/shots"
-os.makedirs(OUT, exist_ok=True)
-errors = []
+    return json.loads(urllib.request.urlopen(req, timeout=20).read() or "null")
 
-def shot(page, name):
+
+def shot(page, name, no_scroll=False):
     sw = page.evaluate("document.documentElement.scrollWidth")
     vw = page.evaluate("window.innerWidth")
     if sw > vw + 1:
-        errors.append(f"{name}: horizontal overflow {sw} > {vw}")
-    page.screenshot(path=f"{OUT}/{name}.png", full_page=False)
+        errors.append(f"{name}: 横にはみ出し {sw} > {vw}")
+    if no_scroll:
+        sh = page.evaluate("document.documentElement.scrollHeight")
+        vh = page.evaluate("window.innerHeight")
+        if sh > vh + 1:
+            errors.append(f"{name}: 縦スクロールが発生 {sh} > {vh}")
+    page.screenshot(path=f"{OUT}/{name}.png")
 
-def keypad(page, s):
+
+def keys(page, s):
     for ch in s:
-        label = {"-": "プラスとマイナスを切り替え"}.get(ch)
-        if label:
-            page.get_by_role("button", name=label).click()
+        if ch == "-":
+            page.locator(".keypad .key.minus-key").click()
         else:
             page.locator(".keypad .key", has_text=re.compile(f"^{ch}$")).first.click()
 
-def enter_game(page, names, scores, use_rest=True):
-    page.locator(".seat .who").first.click()
+
+def go_key(page):
+    page.locator(".keypad .key.go").click()
+
+
+def enter_game(page, table, names, hundreds, check=None):
+    """卓→4人→点数（3人分。4人目は自動）"""
+    page.locator(".cell.table", has_text=table).first.click()
     for n in names:
-        sheet = page.locator(".sheet")
-        sheet.locator("input[type=search]").fill(n)
-        sheet.locator(".picker-list button:not(.taken)").first.click()
-        page.wait_for_timeout(120)
-    page.locator(".seat .score").first.click()
-    for i, sc in enumerate(scores):
-        if i == 3 and use_rest:
-            page.get_by_role("button", name="残りの点数を自動で入れる").click()
-            break
-        neg = sc < 0
-        if neg:
-            keypad(page, "-")
-        digits = str(abs(sc))
-        if digits.endswith("00"):
-            keypad(page, digits[:-2])
-            page.locator(".keypad .key", has_text=re.compile("^00$")).click()
-        else:
-            keypad(page, digits)
-        page.get_by_role("button", name="次の人へ").click()
+        page.locator(".grid .cell", has_text=re.compile(f"^{re.escape(n)}$")).first.click()
+    page.wait_for_selector(".srow")
+    for v in hundreds:
+        keys(page, v)
+        go_key(page)
+    if check:
+        check()
+    page.get_by_role("button", name="この内容で登録する").click()
+    page.wait_for_selector(".done-box")
+
 
 try:
     with sync_playwright() as p:
         b = p.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        ctx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="ja-JP")
-        ctx.route(re.compile(r"fonts\.(googleapis|gstatic)\.com"), lambda r: r.abort())
+
+        def new_ctx():
+            c = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="ja-JP")
+            c.route(re.compile(r"fonts\.(googleapis|gstatic)\.com"), lambda r: r.abort())
+            return c
+
+        ctx = new_ctx()
         page = ctx.new_page()
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" and "fonts" not in m.text and "ERR_FAILED" not in m.text else None)
@@ -73,157 +84,176 @@ try:
         page.reload()
         shot(page, "01_home")
 
-        # 大会作成
+        # ---- 大会作成 ----
         page.get_by_role("link", name="大会を作成する").click()
         page.get_by_placeholder("例：第5回 月例麻雀大会").fill(TNAME)
         page.get_by_placeholder("8文字以上").fill(ADMIN)
         shot(page, "02_create")
         page.get_by_role("button", name="大会を作成する").click()
-        try:
-            page.wait_for_selector("text=大会を作成しました", timeout=8000)
-        except Exception:
-            page.screenshot(path=f"{OUT}/fail_create.png"); print("URL", page.url); raise
+        page.wait_for_selector("text=大会を作成しました", timeout=15000)
 
-        # 40名一括登録
         names = [f"参加者{i:02d}" for i in range(1, 37)] + ["山田太郎", "佐藤花子", "スズキ", "高橋"]
         page.locator("textarea").fill("\n".join(names))
         page.get_by_role("button", name="まとめて登録").click()
         page.wait_for_selector("text=40名を登録しました", timeout=20000)
-        shot(page, "03_setup")
         invite = page.locator(".invite-url").inner_text()
         assert "#/t/" in invite and "?k=" in invite, invite
         created["tid"] = invite.split("#/t/")[1].split("?")[0]
-        page.get_by_role("link", name="順位表へ進む").click()
+        shot(page, "03_setup")
 
-        # 対局入力
-        page.get_by_role("link", name="入力").click()
-        page.wait_for_selector(".keypad")
-        shot(page, "04_input_empty")
-        enter_game(page, ["山田太郎", "佐藤花子", "すずき", "高橋"], [42000, 31000, 18000, 9000])
-        expect(page.locator(".sumbar")).to_contain_text("合計OK")
-        shot(page, "05_input_filled")
-        page.get_by_role("button", name="この結果を登録する").click()
-        page.wait_for_selector("text=登録しました（")
+        # QRコードが招待URLとして読めること
+        import cv2
+        png = page.locator(".qr").first.screenshot()
+        img = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE)
+        got, _, _ = cv2.QRCodeDetector().detectAndDecode(img)
+        assert got == invite, f"QR decode mismatch: {got!r} != {invite!r}"
 
-        # 未入力者フィルタ：同じ回戦では入力済みの人が出ない
-        page.locator(".seat .who").first.click()
-        page.locator(".sheet input[type=search]").fill("山田")
-        expect(page.locator(".sheet .picker-list")).to_contain_text("未入力者はいません" if False else "該当する名前がありません")
-        shot(page, "06_picker")
-        page.keyboard.press("Escape")
+        page.get_by_role("link", name="はじめる").click()
 
-        # 合計不一致は登録不可
-        enter_game(page, ["参加者01", "参加者02", "参加者03", "参加者04"], [30000, 30000, 30000, 9000], use_rest=False)
-        expect(page.locator(".sumbar")).to_contain_text("足りない")
-        expect(page.get_by_role("button", name="この結果を登録する")).to_be_disabled()
-        shot(page, "07_input_mismatch")
-        # 4人目を残りで補正 → 同点(30000×3)
-        page.locator(".seat .score").nth(3).click()
-        page.get_by_role("button", name="残りの点数を自動で入れる").click()
-        expect(page.locator(".sumbar")).to_contain_text("合計OK")
-        page.locator(".scroll-chips").nth(1).get_by_role("button", name="B卓").click()
-        page.get_by_role("button", name="この結果を登録する").click()
-        page.wait_for_selector("text=登録しました（")
+        # ---- 対局入力（主催者端末） ----
+        page.wait_for_selector(".cell.table")
+        expect(page.locator(".round-pick")).to_contain_text("第1回戦")
+        shot(page, "04_step_table", no_scroll=True)
+        page.locator(".cell.table", has_text="A卓").click()
+        page.wait_for_selector(".slots")
+        shot(page, "05_step_players", no_scroll=True)
+        for n in ["山田太郎", "佐藤花子", "スズキ"]:
+            page.locator(".grid .cell", has_text=re.compile(f"^{n}$")).click()
+        shot(page, "06_step_players_3", no_scroll=True)
+        page.locator(".grid .cell", has_text=re.compile("^高橋$")).click()
+        page.wait_for_selector(".srow")
+        shot(page, "07_step_scores_empty", no_scroll=True)
+        keys(page, "420"); go_key(page)
+        keys(page, "310"); go_key(page)
+        keys(page, "180")
+        expect(page.locator(".srow").nth(3)).to_contain_text("9,000")
+        expect(page.locator(".srow").nth(3)).to_contain_text("自動計算")
+        shot(page, "08_step_scores_auto", no_scroll=True)
+        go_key(page)  # 確認へ
+        expect(page.locator(".srow").nth(0)).to_contain_text("+62.0pt")
+        shot(page, "09_step_confirm", no_scroll=True)
+        page.get_by_role("button", name="この内容で登録する").click()
+        page.wait_for_selector(".done-box")
+        page.wait_for_timeout(400)
+        shot(page, "10_done", no_scroll=True)
+        page.get_by_role("button", name="次の卓を入力する").click()
 
-        # マイナス点を含む対局
-        enter_game(page, ["参加者05", "参加者06", "参加者07", "参加者08"], [61200, 30500, 10100, -1800])
-        page.get_by_role("button", name="この結果を登録する").click()
-        page.wait_for_selector("text=登録しました（")
+        # A卓は入力済み、4人は候補から消える
+        expect(page.locator(".cell.table", has_text="A卓")).to_contain_text("入力済み")
+        page.locator(".cell.table", has_text="B卓").click()
+        expect(page.locator(".grid .cell", has_text=re.compile("^山田太郎$"))).to_have_count(0)
+        page.locator(".steps button").first.click()  # 戻る
 
-        # チップ一括入力
+        # マイナス（4人目が自動でマイナス）
+        enter_game(page, "B卓", ["参加者05", "参加者06", "参加者07", "参加者08"], ["612", "305", "101"],
+                   check=lambda: expect(page.locator(".srow").nth(3)).to_contain_text("−1,800"))
+        page.get_by_role("button", name="次の卓を入力する").click()
+
+        # 4人目を手で直して合計が合わない → 登録できない → 直して登録（同点3人）
+        page.locator(".cell.table", has_text="C卓").click()
+        for n in ["参加者01", "参加者02", "参加者03", "参加者04"]:
+            page.locator(".grid .cell", has_text=re.compile(f"^{n}$")).click()
+        page.wait_for_selector(".srow")
+        for v in ["300", "300", "300"]:
+            keys(page, v); go_key(page)
+        page.locator(".srow").nth(3).click()
+        page.get_by_role("button", name="クリア").click()
+        keys(page, "50"); go_key(page)
+        expect(page.locator(".sum-warn")).to_be_visible()
+        expect(page.get_by_role("button", name="この内容で登録する")).to_be_disabled()
+        shot(page, "11_sum_warn", no_scroll=True)
+        page.locator(".srow").nth(3).click()
+        page.get_by_role("button", name="クリア").click()
+        keys(page, "100"); go_key(page)
+        page.get_by_role("button", name="この内容で登録する").click()
+        page.wait_for_selector(".done-box")
+
+        # ---- チップ ----
         page.get_by_role("link", name="チップ").click()
-        page.wait_for_selector(".chip-row")
-        page.locator(".chip-head input[type=search]").fill("山田")
-        page.locator(".chip-row input").first.fill("5")
-        page.locator(".chip-head input[type=search]").fill("佐藤")
-        page.locator(".chip-row .neg").first.click()
-        page.locator(".chip-row input").first.fill("3")
-        page.locator(".chip-head input[type=search]").fill("")
-        expect(page.locator(".chip-total")).to_contain_text("+2枚")
-        shot(page, "08_chips")
-        page.get_by_role("button", name="2名分を登録する").click()
+        page.wait_for_selector(".ctile")
+        shot(page, "12_chips", no_scroll=True)
+        expect(page.locator(".chip-pad .who")).to_contain_text("参加者01")
+        page.locator(".ctile", has_text="山田太郎").click()
+        keys(page, "5"); go_key(page)
+        page.locator(".ctile", has_text="佐藤花子").click()
+        keys(page, "-3"); go_key(page)
+        expect(page.locator(".chip-sum")).to_contain_text("+2枚")
+        shot(page, "13_chips_entered", no_scroll=True)
+        page.get_by_role("button", name="2人分を登録").click()
         page.get_by_role("button", name="登録する", exact=True).click()
-        page.wait_for_selector("text=2名分を登録しました")
-        # 登録済みはロック
-        page.locator(".chip-head input[type=search]").fill("山田")
-        expect(page.locator(".chip-row .locked")).to_have_count(0)  # 作成者=主催者なので編集可
-        page.locator(".chip-head input[type=search]").fill("")
+        page.wait_for_selector("text=2人分を登録しました")
 
-        # 順位表
+        # ---- 順位表・履歴（主催者） ----
         page.get_by_role("link", name="順位").click()
-        page.wait_for_selector("table.rank")
-        first = page.locator("table.rank tbody tr").first.inner_text()
+        page.wait_for_selector(".rrow")
+        first = page.locator(".rrow").first.inner_text()
         assert "参加者05" in first, first
-        shot(page, "09_rank")
-        page.locator("table.rank tbody tr", has_text="山田太郎").click()
-        page.get_by_role("button", name="これは自分です").click()
-        page.keyboard.press("Escape")
-        expect(page.locator(".me-card")).to_contain_text("山田太郎")
-        # 山田: 62pt + 5枚×2 = 72
-        expect(page.locator(".me-card")).to_contain_text("+72.0")
-        shot(page, "10_rank_me")
-        page.get_by_role("button", name="平均着").click()
-        page.evaluate("window.scrollTo(0, 700)"); page.wait_for_timeout(200)
-        shot(page, "11_rank_scrolled")
-
-        # 履歴
+        expect(page.locator(".rrow", has_text="山田太郎")).to_contain_text("+72.0")
+        shot(page, "14_rank")
         page.get_by_role("link", name="履歴").click()
         page.wait_for_selector("article.game")
         assert page.locator("article.game").count() == 3
-        page.locator(".tags").get_by_role("button", name="B卓").click()
-        assert page.locator("article.game").count() == 1
-        shot(page, "12_history")
-
-        # 主催者：修正
-        page.locator("article.game").first.get_by_role("button", name="修正").click()
-        page.wait_for_selector("text=対局の修正")
-        page.locator(".seat .score").nth(0).click()
-        page.get_by_role("button", name="この人の素点を消す").click()
-        keypad(page, "31")
-        page.locator(".keypad .key", has_text=re.compile("^00$")).click()
-        page.locator(".seat .score").nth(3).click()
-        page.get_by_role("button", name="この人の素点を消す").click()
-        page.get_by_role("button", name="残りの点数を自動で入れる").click()
-        shot(page, "13_edit")
+        shot(page, "15_history")
+        page.locator("article.game", has_text="C卓").get_by_role("button", name="修正").click()
+        page.wait_for_selector(".srow")
+        page.locator(".srow").nth(0).click()
+        page.get_by_role("button", name="クリア").click()
+        keys(page, "310"); go_key(page)
+        page.locator(".srow").nth(3).click()
+        page.get_by_role("button", name="クリア").click()
+        keys(page, "90"); go_key(page)
+        shot(page, "16_edit", no_scroll=True)
         page.get_by_role("button", name="修正を保存する").click()
         page.wait_for_selector("text=修正を保存しました")
-        expect(page.locator("article.game", has_text="B卓")).to_contain_text("修正済")
+        expect(page.locator("article.game", has_text="C卓")).to_contain_text("修正済")
+        page.get_by_role("link", name="管理").click()
+        page.wait_for_selector(".qr")
+        shot(page, "17_admin")
 
-        # 参加者として別端末で開く（主催者権限なし）
-        ctx2 = b.new_context(viewport={"width": 375, "height": 740}, device_scale_factor=2, is_mobile=True, has_touch=True)
-        ctx2.route(re.compile(r"fonts\.(googleapis|gstatic)\.com"), lambda r: r.abort())
-        # お試しモードは端末内保存のため、同じストレージを引き継いでから招待URLを開く
+        # ---- 参加者として別の端末で開く ----
+        ctx2 = new_ctx()
         p2 = ctx2.new_page()
         p2.on("pageerror", lambda e: errors.append("p2: " + str(e)))
         if not LIVE:
-            state = ctx.storage_state()
-            ls = [o for o in state["origins"]][0]["localStorage"]
+            ls = ctx.storage_state()["origins"][0]["localStorage"]
             demo = next(i["value"] for i in ls if i["name"] == "mj-demo-db-v1")
             p2.goto(BASE)
             p2.evaluate("v => localStorage.setItem('mj-demo-db-v1', v)", demo)
         p2.goto(invite)
-        p2.wait_for_selector("text=あなたの名前を選んでください")
-        p2.locator("input[type=search]").fill("佐藤")
-        shot(p2, "14_who")
-        p2.locator(".picker-list button", has_text="佐藤花子").click()
-        p2.wait_for_selector(".me-card")
-        p2.get_by_role("link", name="履歴").click()
-        assert p2.locator("article.game footer").count() == 0, "participant must not see edit buttons"
-        p2.get_by_role("link", name="チップ").click()
-        p2.locator(".chip-head input[type=search]").fill("佐藤")
-        expect(p2.locator(".chip-row .locked")).to_have_count(1)
-        shot(p2, "15_chips_participant")
-        p2.get_by_role("link", name="メニュー").click()
-        p2.wait_for_selector("text=主催者ログイン")
-        shot(p2, "16_menu")
+        p2.wait_for_selector(".cell.table")
+        assert p2.locator(".tabbar a").count() == 2, "participant should have 2 tabs"
+        expect(p2.locator(".round-pick")).to_contain_text("第1回戦")
+        shot(p2, "18_participant_input", no_scroll=True)
+        tid = created["tid"]
+        for hidden in ["rank", "history", "menu"]:
+            p2.goto(f"{BASE}#/t/{tid}/{hidden}")
+            p2.wait_for_selector(".cell.table")
+            assert p2.url.endswith("/input"), p2.url
+        p2.get_by_role("link", name="チップ入力").click()
+        p2.wait_for_selector(".ctile")
+        expect(p2.locator(".ctile", has_text="山田太郎")).to_contain_text("済")
+        expect(p2.locator(".ctile", has_text="山田太郎")).not_to_contain_text("5")
+        shot(p2, "19_participant_chips", no_scroll=True)
+        if LIVE:
+            code = invite.split("?k=")[1]
+            st = rpc("get_state", {"p_tid": tid, "p_code": code})
+            assert st["role"] == "player"
+            assert all("score" not in r for g in st["games"] for r in g["results"]), "scores leaked"
+            assert all("count" not in c for c in st["chips"]), "chip counts leaked"
+        p2.get_by_role("button", name="主催者ログイン").click()
+        p2.locator(".sheet input").fill(ADMIN)
+        p2.locator(".sheet").get_by_role("button", name="ログイン").click()
+        try:
+            p2.wait_for_selector(".rrow", timeout=8000)
+        except Exception:
+            p2.screenshot(path=f"{OUT}/fail_login.png"); print("URL", p2.url); raise
+        assert p2.locator(".tabbar a").count() == 5
 
-        # 合言葉が違うURL
-        p2.goto(BASE + "#/t/" + invite.split("#/t/")[1].split("?")[0] + "?k=wrong")
-        p2.wait_for_selector("text=合言葉が違います")
-        shot(p2, "17_wrong_code")
-
+        p3 = new_ctx().new_page()
+        p3.goto(f"{BASE}#/t/{tid}?k=wrong")
+        # お試しモードは端末ごとにデータが別なので「見つかりません」になる
+        p3.wait_for_selector("text=合言葉が違います" if LIVE else "text=/合言葉が違います|大会が見つかりません/")
         b.close()
-
 finally:
     if LIVE:
         tids = [t for t in os.environ.get("CLEANUP_TIDS", "").split(",") if t]

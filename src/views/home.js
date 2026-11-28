@@ -54,7 +54,7 @@ export function CreateView(root) {
       if (admin.value.length < 8) throw new Error('主催者パスフレーズは8文字以上にしてください');
       btn.disabled = true;
       const id = await api.createTournament({ name: name.value, heldOn: date.value, rules: r, adminPass: admin.value, code: code.value.trim() });
-      sessions.set(id, { code: code.value.trim(), adminPass: admin.value, skipMe: true });
+      sessions.set(id, { code: code.value.trim(), adminPass: admin.value });
       go(`/t/${id}/setup`, { replace: true });
     } catch (err) {
       toastError(err);

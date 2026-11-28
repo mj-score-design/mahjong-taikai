@@ -1,10 +1,9 @@
 // 画面の切り替え（#/ から始まるURL）と共通の枠
 import { h, mount, icon, toastError } from './ui.js';
 import { isDemo } from './api.js';
-import { go, parseHash } from './nav.js';
+import { go, parseHash, ensureAdmin } from './nav.js';
 import { sessions, LiveTournament } from './store.js';
 import { HomeView, CreateView, JoinView } from './views/home.js';
-import { WhoView } from './views/who.js';
 import { RankView } from './views/rank.js';
 import { InputView } from './views/input.js';
 import { ChipsView } from './views/chips.js';
@@ -15,13 +14,19 @@ const app = document.getElementById('app');
 let live = null;
 let current = null; // { key, view, unsub }
 
-const TABS = [
+// 主催者は全画面、参加者は「点数入力」と「チップ入力」だけ
+const ADMIN_TABS = [
   ['rank', '順位', 'rank'],
-  ['input', '入力', 'input'],
+  ['input', '点数入力', 'input'],
   ['chips', 'チップ', 'chip'],
   ['history', '履歴', 'history'],
-  ['menu', 'メニュー', 'menu'],
+  ['menu', '管理', 'menu'],
 ];
+const PLAYER_TABS = [
+  ['input', '点数入力', 'input'],
+  ['chips', 'チップ入力', 'chip'],
+];
+const PLAYER_VIEWS = new Set(['input', 'chips']);
 
 function destroyCurrent() {
   current?.view?.destroy?.();
@@ -34,14 +39,22 @@ function appbar({ title, sub, back, lv }) {
     back ? h('button', { class: 'back', 'aria-label': '戻る', onclick: () => go(back) }, '‹') : null,
     h('h1', null, h('span', null, title), sub ? h('small', null, sub) : null),
     isDemo ? h('span', { class: 'badge-demo' }, 'お試し') : null,
-    lv?.isAdmin ? h('span', { class: 'badge-admin' }, '主催者') : null,
     lv ? h('span', { class: 'live-dot' + (lv.error ? ' stale' : ''), title: lv.error ? '更新できていません' : '自動更新中' }) : null,
+    lv ? h('button', {
+      class: 'role' + (lv.isAdmin ? ' on' : ''),
+      'aria-label': lv.isAdmin ? '主催者としてログイン中（管理画面へ）' : '主催者ログイン',
+      onclick: async () => {
+        if (lv.isAdmin) { go(`/t/${lv.tid}/menu`); return; }
+        if (await ensureAdmin(lv)) go(`/t/${lv.tid}/rank`);
+      },
+    }, lv.isAdmin ? '主催者' : '主催者ログイン') : null,
   );
 }
 
-function tabbar(tid, active) {
-  return h('nav', { class: 'tabbar', 'aria-label': '画面切り替え' },
-    TABS.map(([key, label, ic]) =>
+function tabbar(tid, active, isAdmin) {
+  const tabs = isAdmin ? ADMIN_TABS : PLAYER_TABS;
+  return h('nav', { class: 'tabbar' + (isAdmin ? '' : ' two'), 'aria-label': '画面切り替え' },
+    tabs.map(([key, label, ic]) =>
       h('a', { href: `#/t/${tid}/${key}`, 'aria-current': key === active ? 'page' : null }, icon(ic), label)),
   );
 }
@@ -62,7 +75,7 @@ async function renderTournament(tid, sub, query) {
     sessions.set(tid, { code: k });
     query.delete('k');
     const rest = query.toString();
-    history.replaceState(null, '', `#/t/${tid}/${sub || 'rank'}${rest ? '?' + rest : ''}`);
+    history.replaceState(null, '', `#/t/${tid}${sub ? '/' + sub : ''}${rest ? '?' + rest : ''}`);
   }
   const code = sessions.get(tid)?.code;
   if (!code) {
@@ -95,23 +108,29 @@ async function renderTournament(tid, sub, query) {
   }
 
   const lv = live;
-  const s = lv.session;
-  if (!sub && !s.me && !s.skipMe) sub = 'who';
-  sub = sub || 'rank';
-  const views = { rank: RankView, input: InputView, chips: ChipsView, history: HistoryView, menu: MenuView, who: WhoView, setup: SetupView };
-  const View = views[sub] ?? RankView;
-  const key = `t:${tid}:${sub}:${query.toString()}`;
+  const admin = lv.isAdmin;
+  sub = sub || (admin ? 'rank' : 'input');
+  if (!admin && !PLAYER_VIEWS.has(sub)) {
+    // 参加者は順位・履歴・管理を見られない
+    history.replaceState(null, '', `#/t/${tid}/input`);
+    sub = 'input';
+  }
+  const views = { rank: RankView, input: InputView, chips: ChipsView, history: HistoryView, menu: MenuView, setup: SetupView };
+  const View = views[sub] ?? InputView;
+  const key = `t:${tid}:${sub}:${admin}:${query.toString()}`;
   if (current?.key === key) return;
   destroyCurrent();
 
   const t = lv.state.tournament;
   let bar = appbar({ title: t.name, sub: t.held_on ? t.held_on.replaceAll('-', '/') : null, lv });
   const main = h('main');
-  const showTabs = sub !== 'who' && sub !== 'setup';
+  const showTabs = sub !== 'setup';
   if (!showTabs) main.classList.add('no-tabs');
-  mount(app, bar, main, showTabs ? tabbar(tid, sub) : null);
+  mount(app, bar, main, showTabs ? tabbar(tid, sub, admin) : null);
   const view = View(main, lv, query);
   const unsub = lv.subscribe(() => {
+    // 主催者ログイン／解除で見られる画面が変わったら作り直す
+    if (lv.isAdmin !== admin) { route(); return; }
     // 枠（主催者バッジ・更新ランプ・大会名）だけ差し替え、本体はビューに任せる
     const t2 = lv.state.tournament;
     const next = appbar({ title: t2.name, sub: t2.held_on ? t2.held_on.replaceAll('-', '/') : null, lv });
@@ -125,6 +144,8 @@ async function renderTournament(tid, sub, query) {
 
 export function route() {
   const { parts, query } = parseHash();
+  // 前の画面のトーストは消す（画面遷移の直前に出したものは残す）
+  document.querySelectorAll('.toast').forEach((t) => { if (Date.now() - Number(t.dataset.t || 0) > 800) t.remove(); });
   if (parts[0] === 't' && parts[1]) {
     renderTournament(parts[1], parts[2], query).catch(toastError);
   } else if (parts[0] === 'new') {

@@ -46,7 +46,8 @@ function getT(db, tid) {
 }
 function checkCode(db, tid, code) {
   const t = getT(db, tid);
-  if (String(code ?? '').trim() === t.code || code === t.admin) return t;
+  if (String(code ?? '').trim() === t.code) { t._role = 'player'; return t; }
+  if (code === t.admin) { t._role = 'admin'; return t; }
   fail('合言葉が違います', '28P01');
 }
 function checkAdmin(db, tid, pass) {
@@ -93,9 +94,15 @@ const fns = {
   },
   get_state(db, { p_tid, p_code }) {
     const t = checkCode(db, p_tid, p_code);
+    const role = t._role;
+    delete t._role;
+    const full = role === 'admin';
     return {
+      role,
       tournament: { id: t.id, name: t.name, held_on: t.held_on, rules: t.rules, version: t.version, created_at: t.created_at },
-      players: t.players, games: t.games, chips: t.chips,
+      players: t.players,
+      games: full ? t.games : t.games.map((g) => ({ ...g, results: g.results.map((r) => ({ player_id: r.player_id })) })),
+      chips: full ? t.chips : t.chips.map((c) => ({ player_id: c.player_id })),
     };
   },
   add_players(db, { p_tid, p_code, p_names }) {
@@ -214,6 +221,7 @@ export function createMockBackend() {
       if (!f) throw new ApiError('unknown rpc ' + fn);
       const before = JSON.stringify(db);
       const out = f(db, args ?? {});
+      for (const t of Object.values(db.tournaments)) delete t._role;
       if (JSON.stringify(db) !== before) save(db);
       return JSON.parse(JSON.stringify(out ?? null));
     },

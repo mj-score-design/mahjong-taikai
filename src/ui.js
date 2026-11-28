@@ -68,7 +68,7 @@ export function icon(name) {
 let toastTimer;
 export function toast(msg, { error = false, ms = 2600 } = {}) {
   document.querySelectorAll('.toast').forEach((t) => t.remove());
-  const t = h('div', { class: 'toast' + (error ? ' error' : ''), role: 'status', 'aria-live': 'polite' }, msg);
+  const t = h('div', { class: 'toast' + (error ? ' error' : ''), role: 'status', 'aria-live': 'polite', dataset: { t: String(Date.now()) } }, msg);
   document.body.appendChild(t);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.remove(), ms);

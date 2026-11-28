@@ -66,7 +66,7 @@ jobs:
           LIVE: '1'
         run: |
           sudo apt-get install -y -qq fonts-noto-cjk >/dev/null
-          pip install -q playwright==1.49.1
+          pip install -q playwright==1.49.1 opencv-python-headless numpy
           mkdir -p shots
           BASE="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" python tests/e2e.py shots 2>&1 | tee shots/result.txt
           exit ${PIPESTATUS[0]}

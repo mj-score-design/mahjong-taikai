@@ -97,8 +97,9 @@ language sql immutable set search_path = '' as $$
   select encode(extensions.digest(p_tid || ':' || btrim(coalesce(p_code, '')), 'sha256'), 'hex')
 $$;
 
--- 参加者の合言葉チェック（主催者パスフレーズでも通す）
-create or replace function private.check_code(p_tid text, p_code text) returns void
+-- 参加者の合言葉チェック。主催者パスフレーズでも通す。戻り値は役割（'admin' / 'player'）
+drop function if exists private.check_code(text, text);
+create or replace function private.check_code(p_tid text, p_code text) returns text
 language plpgsql stable set search_path = '' as $$
 declare t public.tournaments%rowtype;
 begin
@@ -106,11 +107,12 @@ begin
   if not found then
     raise exception '大会が見つかりません' using errcode = 'P0002';
   end if;
+  -- 参加者の合言葉（軽いSHA-256）を先に照合し、毎回の重いbcryptを避ける
   if t.code_hash = private.code_hash(p_tid, p_code) then
-    return;
+    return 'player';
   end if;
   if t.admin_hash = extensions.crypt(coalesce(p_code, ''), t.admin_hash) then
-    return;
+    return 'admin';
   end if;
   raise exception '合言葉が違います' using errcode = '28P01';
 end $$;
@@ -273,12 +275,16 @@ begin
   return (select version from public.tournaments where id = p_tid);
 end $$;
 
+-- 参加者（合言葉）には素点・チップ枚数を返さない（順位が分からないようにする）
 create or replace function public.get_state(p_tid text, p_code text) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
-declare res jsonb;
+declare
+  res jsonb;
+  role text := private.check_code(p_tid, p_code);
+  full_access boolean := role = 'admin';
 begin
-  perform private.check_code(p_tid, p_code);
   select jsonb_build_object(
+    'role', role,
     'tournament', jsonb_build_object(
       'id', t.id, 'name', t.name, 'held_on', t.held_on, 'rules', t.rules,
       'version', t.version, 'created_at', t.created_at),
@@ -290,13 +296,18 @@ begin
       select jsonb_agg(jsonb_build_object(
                'id', g.id, 'round_label', g.round_label, 'table_label', g.table_label,
                'created_at', g.created_at, 'updated_at', g.updated_at,
-               'results', (select jsonb_agg(jsonb_build_object('player_id', r.player_id, 'score', r.score)
-                                            order by r.seat)
+               'results', (select jsonb_agg(
+                                    case when full_access
+                                         then jsonb_build_object('player_id', r.player_id, 'score', r.score)
+                                         else jsonb_build_object('player_id', r.player_id) end
+                                    order by r.seat)
                            from public.game_results r where r.game_id = g.id))
              order by g.created_at)
       from public.games g where g.tournament_id = t.id), '[]'::jsonb),
     'chips', coalesce((
-      select jsonb_agg(jsonb_build_object('player_id', c.player_id, 'count', c.count, 'updated_at', c.updated_at))
+      select jsonb_agg(case when full_access
+                            then jsonb_build_object('player_id', c.player_id, 'count', c.count, 'updated_at', c.updated_at)
+                            else jsonb_build_object('player_id', c.player_id) end)
       from public.chips c where c.tournament_id = t.id), '[]'::jsonb)
   ) into res
   from public.tournaments t where t.id = p_tid;

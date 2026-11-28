@@ -1,284 +1,334 @@
-// 対局スコア入力（4名選択＋牌テンキー）
-import { h, add, mount, matches, signClass, sheet, toast, toastError, promptSheet } from '../ui.js';
+// 対局入力：① 卓 → ② 4人（1着から順にタップ）→ ③ 点数（3人分、4人目は自動）→ 完了
+// 方針：考えずに押せること。検索なし・キーボードなし・スクロールなし。
+import { h, add, mount, signClass, toast, toastError, confirmSheet, promptSheet } from '../ui.js';
 import { api } from '../api.js';
 import { sessions } from '../store.js';
 import { go, ensureAdmin } from '../nav.js';
+import { keypad, bindKeys } from '../keypad.js';
 import { computeGame, expectedTotal, fmtPt, fmtScore } from '../calc.js';
 
-const TABLE_LETTERS = 'ABCDEFGHIJKLMNOP'.split('');
+const LETTERS = 'ABCDEFGHIJKLMNOPQRST'.split('');
+const MAX_DIGITS = 4; // 100点単位で4桁 = 999,900点まで
 
 export function InputView(root, lv, query) {
+  root.classList.add('fit');
   const editId = query.get('edit');
   const editing = editId ? lv.state.games.find((g) => g.id === editId) : null;
   if (editId && !editing) {
-    add(root, h('div', { class: 'empty' }, h('p', null, 'この対局は見つかりませんでした（削除された可能性があります）。'),
+    root.classList.remove('fit');
+    add(root, h('div', { class: 'empty' }, h('p', null, 'この対局は見つかりませんでした。'),
       h('a', { class: 'btn', href: `#/t/${lv.tid}/history` }, '履歴に戻る')));
     return {};
   }
 
-  const emptySeat = () => ({ playerId: null, neg: false, digits: '' });
-  let seats = [emptySeat(), emptySeat(), emptySeat(), emptySeat()];
-  let active = 0;
+  const blank = () => ({ neg: false, d: '' });
+  let step = 'table';
   let round = '';
   let table = '';
+  let sel = [];
+  let scores = [blank(), blank(), blank(), blank()];
+  let manual4 = false;
+  let active = 0;
+  let showAll = false;
   let saving = false;
+  let lastSaved = null;
 
+  // ---------- 回戦・卓の計算 ----------
+  const games = () => lv.state.games.filter((g) => g.id !== editId);
+  const nTables = () => Math.max(1, Math.floor(lv.state.players.length / 4));
+  const tableNames = () => {
+    const list = LETTERS.slice(0, Math.min(nTables(), LETTERS.length)).map((l) => l + '卓');
+    for (const g of games()) if (g.round_label === round && g.table_label && !list.includes(g.table_label)) list.push(g.table_label);
+    return list;
+  };
+  const gamesIn = (r) => games().filter((g) => g.round_label === r);
+  const roundNum = (r) => Number((r.match(/^第(\d+)回戦$/) ?? [])[1] ?? 0);
+  function roundList() {
+    const used = [];
+    for (const g of games()) if (g.round_label && !used.includes(g.round_label)) used.push(g.round_label);
+    const maxN = Math.max(0, ...used.map(roundNum));
+    const next = `第${maxN + 1}回戦`;
+    if (!used.includes(next)) used.push(next);
+    return used;
+  }
+  function autoRound() {
+    const list = roundList();
+    const last = games()[games().length - 1]?.round_label;
+    if (!last) return list[0];
+    // その回戦の全卓が入力済みなら次の回戦へ
+    if (gamesIn(last).length >= nTables()) {
+      const i = list.indexOf(last);
+      return list[Math.min(i + 1, list.length - 1)];
+    }
+    return last;
+  }
+  const playedInRound = () => new Set(gamesIn(round).flatMap((g) => g.results.map((r) => r.player_id)));
+
+  // ---------- 点数の計算 ----------
+  const val = (s) => (s.d === '' ? null : (s.neg ? -1 : 1) * Number(s.d) * 100);
+  const expected = () => expectedTotal(lv.state.tournament.rules);
+  function values() {
+    const v = scores.map(val);
+    if (!manual4 && v[0] !== null && v[1] !== null && v[2] !== null) v[3] = expected() - v[0] - v[1] - v[2];
+    return v;
+  }
+  const complete = () => values().every((x) => x !== null);
+  const sumOk = () => complete() && values().reduce((a, b) => a + b, 0) === expected();
+
+  // ---------- 状態の初期化 ----------
   if (editing) {
+    const ordered = [...editing.results].sort((a, b) => b.score - a.score);
     round = editing.round_label;
     table = editing.table_label;
-    seats = editing.results.map((r) => ({ playerId: r.player_id, neg: r.score < 0, digits: String(Math.abs(r.score)) }));
+    sel = ordered.map((r) => r.player_id);
+    scores = ordered.map((r) => ({ neg: r.score < 0, d: String(Math.abs(r.score) / 100) }));
+    manual4 = true;
+    step = 'scores';
+    active = -1;
   } else {
-    const s = lv.session;
-    const lastGame = lv.state.games[lv.state.games.length - 1];
-    round = s.lastRound ?? lastGame?.round_label ?? '第1回戦';
+    round = autoRound();
   }
 
-  const tagsBox = h('div', { class: 'tags' });
-  const seatsBox = h('div', { class: 'seats' });
-  const sumBox = h('div');
-  const keypad = buildKeypad();
-  const previewBox = h('div');
-  const saveBtn = h('button', { class: 'btn primary block', onclick: save }, editing ? '修正を保存する' : 'この結果を登録する');
+  // ---------- 描画 ----------
+  const pad = keypad({
+    onDigit: (d) => { if (step === 'scores') typeDigit(d); },
+    onBack: () => { if (step === 'scores') backspace(); },
+    onMinus: () => { if (step === 'scores') toggleMinus(); },
+    onClear: () => { if (step === 'scores') clearRow(); },
+    onGo: () => { if (step === 'scores') nextRow(); },
+  });
+  const unbind = bindKeys({
+    onDigit: (d) => { if (step === 'scores' && active >= 0) typeDigit(d); },
+    onBack: () => { if (step === 'scores' && active >= 0) backspace(); },
+    onMinus: () => { if (step === 'scores' && active >= 0) toggleMinus(); },
+    onGo: () => { if (step === 'scores') { if (active >= 0) nextRow(); else save(); } },
+  });
 
-  add(root, 
-    editing ? h('div', { class: 'section small' }, h('strong', null, '対局の修正'), h('p', { class: 'muted' }, '主催者として、登録済みの対局を修正しています。')) : null,
-    tagsBox, seatsBox, sumBox, keypad, previewBox, saveBtn,
-    editing ? h('button', { class: 'btn ghost block', style: { marginTop: '8px' }, onclick: () => go(`/t/${lv.tid}/history`) }, '修正をやめる') : null,
-  );
-
-  const value = (s) => (s.digits === '' ? null : (s.neg ? -1 : 1) * Number(s.digits));
-  const expected = () => expectedTotal(lv.state.tournament.rules);
-  const filled = () => seats.filter((s) => value(s) !== null);
-  const sum = () => filled().reduce((a, s) => a + value(s), 0);
-
-  // ---- 回戦・卓 ----
-  function roundsUsed() {
-    const seen = [];
-    for (const g of lv.state.games) if (g.round_label && !seen.includes(g.round_label)) seen.push(g.round_label);
-    return seen;
+  function stepsBar() {
+    const order = ['table', 'players', 'scores'];
+    const idx = order.indexOf(step);
+    const tag = [round, table].filter(Boolean).join(' ') || '卓';
+    const item = (i, label, target) => h('button', {
+      type: 'button',
+      class: i < idx || step === 'done' ? 'done' : i === idx ? 'now' : '',
+      disabled: !(i < idx) || step === 'done',
+      onclick: () => { step = target; render(); },
+    }, label);
+    return h('div', { class: 'steps' },
+      item(0, `① ${tag}`, 'table'),
+      item(1, sel.length === 4 && idx > 1 ? '② 4人 ✓' : '② 4人', 'players'),
+      item(2, '③ 点数', 'scores'));
   }
-  function nextRoundLabel(used) {
-    let n = 1;
-    for (const r of used) {
-      const m = r.match(/^第(\d+)回戦$/);
-      if (m) n = Math.max(n, Number(m[1]) + 1);
+
+  function render() {
+    if (step === 'table') mount(root, stepsBar(), ...viewTable());
+    else if (step === 'players') mount(root, stepsBar(), ...viewPlayers());
+    else if (step === 'scores') mount(root, stepsBar(), ...viewScores());
+    else mount(root, ...viewDone());
+  }
+
+  // ① 卓
+  function viewTable() {
+    const list = roundList();
+    const ri = list.indexOf(round);
+    const entered = new Set(gamesIn(round).map((g) => g.table_label));
+    const tables = tableNames();
+    const done = tables.filter((t) => entered.has(t)).length;
+    const pick = async (t) => {
+      if (entered.has(t) && !(await confirmSheet({
+        title: `${round} ${t}は入力済みです`,
+        body: '同じ対局を2回登録しないよう注意してください。別の半荘として入力しますか？',
+        ok: '入力する',
+      }))) return;
+      table = t;
+      step = 'players';
+      render();
+    };
+    if (!lv.state.players.length) {
+      return [h('div', { class: 'empty' }, h('p', null, 'まだ参加者が登録されていません。'),
+        lv.isAdmin ? h('a', { class: 'btn primary', href: `#/t/${lv.tid}/menu` }, '参加者を登録する') : h('p', null, '主催者に登録を依頼してください。'))];
     }
-    return `第${n}回戦`;
-  }
-  function renderTags() {
-    const used = roundsUsed();
-    const opts = [...used];
-    const nxt = nextRoundLabel(used);
-    if (!opts.includes(nxt)) opts.push(nxt);
-    if (round && !opts.includes(round)) opts.push(round);
-    const nTables = Math.max(1, Math.ceil(lv.state.players.length / 4));
-    const tables = TABLE_LETTERS.slice(0, Math.min(nTables, TABLE_LETTERS.length)).map((l) => l + '卓');
-    if (table && !tables.includes(table)) tables.push(table);
-    const doneTables = new Set(lv.state.games.filter((g) => g.round_label === round && g.id !== editId).map((g) => g.table_label));
-
-    mount(tagsBox,
-      h('div', null, h('div', { class: 'lbl' }, '回戦'),
-        h('div', { class: 'scroll-chips' },
-          opts.map((r) => h('button', { class: 'chip', 'aria-pressed': String(r === round), onclick: () => { round = r === round ? '' : r; renderAll(); } }, r)),
-          h('button', { class: 'chip', onclick: async () => { const v = await promptSheet({ title: '回戦の名前', label: '例：決勝卓、予選3回戦', value: round }); if (v !== null) { round = v.trim(); renderAll(); } } }, 'その他…'))),
-      h('div', null, h('div', { class: 'lbl' }, '卓'),
-        h('div', { class: 'scroll-chips' },
-          tables.map((t) => h('button', { class: 'chip', 'aria-pressed': String(t === table), onclick: () => { table = t === table ? '' : t; renderAll(); } },
-            t, doneTables.has(t) ? ' ✓' : '')),
-          h('button', { class: 'chip', onclick: async () => { const v = await promptSheet({ title: '卓の名前', label: '例：1番卓、特別卓', value: table }); if (v !== null) { table = v.trim(); renderAll(); } } }, 'その他…'))),
-    );
+    return [
+      h('div', { class: 'q' }, 'どの卓の結果ですか？'),
+      h('div', { class: 'round-pick' },
+        h('button', { class: 'arrow', type: 'button', 'aria-label': '前の回戦', disabled: ri <= 0, onclick: () => { round = list[ri - 1]; render(); } }, '‹'),
+        h('div', { class: 'label' }, round, h('small', null, `${done} / ${tables.length}卓 入力済み`)),
+        h('button', { class: 'arrow', type: 'button', 'aria-label': '次の回戦', disabled: ri >= list.length - 1, onclick: () => { round = list[ri + 1]; render(); } }, '›')),
+      h('div', { class: 'grid ' + (tables.length <= 4 ? 'c2' : 'c3') },
+        tables.map((t) => h('button', {
+          type: 'button', class: 'cell table' + (entered.has(t) ? ' entered' : ''), onclick: () => pick(t),
+        }, t, entered.has(t) ? h('small', null, '✓ 入力済み') : null))),
+      h('div', { class: 'link-row' },
+        h('button', { class: 'btn ghost', type: 'button', onclick: () => { table = ''; step = 'players'; render(); } }, '卓を指定せずに入力')),
+    ];
   }
 
-  // ---- 4名の席 ----
-  function renderSeats() {
-    const res = previewResults();
-    mount(seatsBox, seats.map((s, i) => {
-      const v = value(s);
-      const pv = res?.find((r) => r.playerId === s.playerId);
-      const remainHint = i === active && v === null && filled().length === 3 ? `残り ${fmtScore(expected() - sum())}` : null;
-      return h('div', { class: 'seat' + (i === active ? ' active' : '') },
-        h('button', { class: 'who', onclick: () => openPicker(i), 'aria-label': `${i + 1}人目の対局者を選ぶ` },
-          s.playerId ? h('span', { class: 'n' }, lv.playerName(s.playerId)) : h('span', { class: 'n placeholder' }, `${i + 1}人目を選ぶ`),
-          pv ? h('span', { class: 'pv' }, `${pv.rank}着　`, h('span', { class: signClass(pv.pt) }, fmtPt(pv.pt) + 'pt')) : null),
-        h('button', { class: 'score', onclick: () => { active = i; renderAll(); }, 'aria-label': `${i + 1}人目の素点` },
-          v !== null ? h('span', { class: v < 0 ? 'minus' : '' }, (v < 0 ? '-' : '') + fmtScore(Math.abs(v))) : (s.neg ? h('span', { class: 'minus' }, '-') : h('span', { class: 'ph' }, remainHint ?? '素点')),
-          i === active ? h('span', { class: 'caret' }) : null),
-      );
-    }));
+  // ② 4人
+  function viewPlayers() {
+    const played = playedInRound();
+    const all = lv.state.players;
+    const hiddenCount = all.filter((p) => played.has(p.id) && !sel.includes(p.id)).length;
+    const list = showAll ? all : all.filter((p) => !played.has(p.id) || sel.includes(p.id));
+    const n = list.length;
+    const cols = n <= 8 ? 'c2' : n <= 18 ? 'c3' : n <= 32 ? 'c4' : 'c5';
+    const tap = (pid) => {
+      const i = sel.indexOf(pid);
+      if (i >= 0) sel.splice(i, 1);
+      else if (sel.length < 4) sel.push(pid);
+      render();
+      if (sel.length === 4 && i < 0) {
+        setTimeout(() => {
+          if (step === 'players' && sel.length === 4) { step = 'scores'; active = firstEmptyRow(); render(); }
+        }, 280);
+      }
+    };
+    const addNew = async () => {
+      const nm = await promptSheet({ title: '名簿にない人を追加', label: '名前', ok: '追加して選ぶ' });
+      if (!nm || !nm.trim()) return;
+      try {
+        await api.addPlayers(lv.tid, lv.code, [nm]);
+        await lv.refresh(true);
+        const p = lv.state.players.find((x) => x.name === nm.trim().replace(/\s+/g, ' '));
+        if (p && !sel.includes(p.id)) tap(p.id); else render();
+      } catch (e) { toastError(e); }
+    };
+    return [
+      h('div', { class: 'q' }, '対局した4人を、1着から順にタップ'),
+      h('div', { class: 'slots' }, [0, 1, 2, 3].map((i) => {
+        const pid = sel[i];
+        return h('button', {
+          type: 'button', class: 'slot' + (pid ? ' filled' : i === sel.length ? ' next' : ''),
+          onclick: () => { if (pid) tap(pid); }, 'aria-label': pid ? `${i + 1}着 ${lv.playerName(pid)}（タップで外す）` : `${i + 1}着`,
+        }, h('small', null, `${i + 1}着`), pid ? lv.playerName(pid) : '');
+      })),
+      h('div', { class: `grid ${cols}${n > 28 && cols !== 'c5' ? ' dense' : ''}` },
+        list.length ? list.map((p) => {
+          const i = sel.indexOf(p.id);
+          return h('button', {
+            type: 'button', class: 'cell' + (i >= 0 ? ' sel' : '') + (played.has(p.id) && i < 0 ? ' played' : ''), onclick: () => tap(p.id),
+          }, i >= 0 ? h('span', { class: 'badge' }, `${i + 1}着`) : null, h('span', { class: 'n' }, p.name));
+        }) : h('p', { class: 'muted', style: { gridColumn: '1 / -1', textAlign: 'center' } }, 'この回戦の全員が入力済みです')),
+      h('div', { class: 'link-row' },
+        hiddenCount && !showAll ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { showAll = true; render(); } }, `入力済みの${hiddenCount}人も表示`) : null,
+        showAll ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { showAll = false; render(); } }, '未入力の人だけ表示') : null,
+        h('button', { class: 'btn ghost', type: 'button', onclick: addNew }, '＋ 名簿にない人')),
+    ];
   }
 
-  function renderSum() {
-    const n = filled().length;
-    const total = sum();
-    const diff = total - expected();
-    const ok = n === 4 && diff === 0;
-    const bad100 = filled().some((s) => value(s) % 100 !== 0);
-    let msg;
-    if (bad100) msg = '100点単位で入力してください';
-    else if (n < 4) msg = `あと${4 - n}人`;
-    else if (diff === 0) msg = '合計OK';
-    else msg = diff > 0 ? `${fmtScore(diff)}点 多い` : `${fmtScore(-diff)}点 足りない`;
-    mount(sumBox, h('div', { class: 'sumbar ' + (ok && !bad100 ? 'ok' : n === 4 || bad100 ? 'ng' : '') },
-      h('span', null, '合計 ', h('span', { class: 'num' }, fmtScore(total)), h('span', { class: 'muted' }, ` / ${fmtScore(expected())}`)),
-      h('span', null, msg)));
+  // ③ 点数
+  function firstEmptyRow() {
+    return scores.findIndex((s, k) => s.d === '' && (k < 3 || manual4));
+  }
+  function viewScores() {
+    const v = values();
+    const res = complete() ? computeGame(sel.map((pid, i) => ({ playerId: pid, score: v[i] })), lv.state.tournament.rules) : null;
+    const rows = sel.map((pid, i) => {
+      const s = scores[i];
+      const isAuto = i === 3 && !manual4 && v[3] !== null;
+      const shown = v[i];
+      const r = res?.[i];
+      const caret = i === active ? h('span', { class: 'caret' }) : null;
+      let sc;
+      if (shown !== null) {
+        const neg = shown < 0;
+        const head = fmtScore(Math.abs(shown)).slice(0, -2) || '0';
+        sc = h('span', { class: 'sc' + (neg ? ' minus' : '') },
+          (neg ? '−' : '') + (Math.abs(shown) === 0 ? '' : head), h('span', { class: 'z' }, Math.abs(shown) === 0 ? '0' : '00'),
+          caret, isAuto ? h('span', { class: 'auto' }, '自動計算') : null);
+      } else if (s.neg) {
+        sc = h('span', { class: 'sc minus' }, '−', caret);
+      } else {
+        sc = h('span', { class: 'sc' }, h('span', { class: 'ph' }, i === 3 && !manual4 ? '自動' : '点数'), caret);
+      }
+      return h('button', {
+        type: 'button', class: 'srow' + (i === active ? ' active' : ''),
+        onclick: () => {
+          active = i;
+          if (i === 3 && !manual4) {
+            manual4 = true;
+            const x = v[3];
+            scores[3] = x === null ? blank() : { neg: x < 0, d: String(Math.abs(x) / 100) };
+          }
+          render();
+        },
+      },
+      h('span', { class: 'rk' }, String(i + 1), h('small', null, '着')),
+      h('span', { style: { minWidth: 0 } },
+        h('span', { class: 'nm' }, lv.playerName(pid)),
+        r ? h('span', { class: 'pt ' + signClass(r.pt) }, `${Number.isInteger(r.rank) ? r.rank : r.rank.toFixed(1)}着 ${fmtPt(r.pt)}pt`) : null),
+      sc);
+    });
+    const total = complete() ? values().reduce((a, b) => a + b, 0) : null;
+    const warn = complete() && !sumOk()
+      ? h('div', { class: 'sum-warn' }, `合計が${fmtScore(total)}点です。${fmtScore(expected())}点になるように直してください`)
+      : null;
+    const confirming = active < 0;
+    const lastRow = manual4 ? 3 : 2;
+    pad.update({ goLabel: active >= lastRow ? '確認' : '次へ', minusOn: active >= 0 && scores[active]?.neg });
+    return [
+      h('div', { class: 'score-rows' }, rows),
+      warn,
+      h('div', { class: 'spacer' }),
+      confirming
+        ? h('div', { style: { flex: 'none' } },
+          h('p', { class: 'muted', style: { textAlign: 'center', margin: '0 0 10px' } }, '直すときは、その人の行をタップ'),
+          h('button', { class: 'btn primary block huge', disabled: !sumOk() || saving, onclick: save }, editing ? '修正を保存する' : 'この内容で登録する'))
+        : pad.el,
+    ];
   }
 
-  function previewResults() {
-    if (seats.some((s) => !s.playerId || value(s) === null)) return null;
-    return computeGame(seats.map((s) => ({ playerId: s.playerId, score: value(s) })), lv.state.tournament.rules);
+  function typeDigit(d) {
+    if (active < 0) return;
+    const s = scores[active];
+    if (s.d === '0') s.d = '';
+    if (s.d.length >= MAX_DIGITS) return;
+    s.d += d;
+    if (active === 3) manual4 = true;
+    render();
   }
-
-  function canSave() {
-    const ids = seats.map((s) => s.playerId);
-    return ids.every(Boolean) && new Set(ids).size === 4 && filled().length === 4
-      && sum() === expected() && filled().every((s) => value(s) % 100 === 0);
-  }
-
-  function renderPreview() {
-    mount(previewBox);
-    saveBtn.disabled = !canSave() || saving;
-  }
-
-  function renderAll() {
-    renderTags();
-    renderSeats();
-    renderSum();
-    renderPreview();
-  }
-
-  // ---- テンキー ----
-  function buildKeypad() {
-    const key = (label, fn, cls = '', aria) => h('button', { type: 'button', class: 'key ' + cls, onclick: fn, 'aria-label': aria ?? label }, label);
-    return h('div', { class: 'keypad', role: 'group', 'aria-label': '素点入力キー' },
-      key('7', () => press('7')), key('8', () => press('8')), key('9', () => press('9')), key('⌫', back, 'fn', '1文字消す'),
-      key('4', () => press('4')), key('5', () => press('5')), key('6', () => press('6')), key('＋/－', sign, 'sign', 'プラスとマイナスを切り替え'),
-      key('1', () => press('1')), key('2', () => press('2')), key('3', () => press('3')), key('残り', rest, 'fn', '残りの点数を自動で入れる'),
-      key('0', () => press('0')), key('00', () => press('00')), key('C', clearSeat, 'fn', 'この人の素点を消す'), key('次へ', next, 'go', '次の人へ'),
-    );
-  }
-  function press(d) {
-    const s = seats[active];
-    if (s.digits === '' && d.startsWith('0')) return; // 先頭の0は無視
-    if ((s.digits + d).length > 6) return;
-    s.digits += d;
-    renderAll();
-  }
-  function back() {
-    const s = seats[active];
-    if (s.digits) s.digits = s.digits.slice(0, -1);
+  function backspace() {
+    if (active < 0) return;
+    const s = scores[active];
+    if (s.d) s.d = s.d.slice(0, -1);
     else s.neg = false;
-    renderAll();
+    if (active === 3 && !s.d && !s.neg && !editing) manual4 = false;
+    render();
   }
-  function sign() {
-    seats[active].neg = !seats[active].neg;
-    renderAll();
+  function toggleMinus() {
+    if (active < 0) return;
+    scores[active].neg = !scores[active].neg;
+    if (active === 3) manual4 = true;
+    render();
   }
-  function clearSeat() {
-    seats[active].digits = '';
-    seats[active].neg = false;
-    renderAll();
+  function clearRow() {
+    if (active < 0) return;
+    scores[active] = blank();
+    if (active === 3 && !editing) manual4 = false;
+    render();
   }
-  function rest() {
-    const others = seats.filter((_, i) => i !== active);
-    if (others.some((s) => value(s) === null)) {
-      toast('ほかの3人の素点を先に入力してください');
+  function nextRow() {
+    if (active < 0) return;
+    if (scores[active].d === '' && !(active === 3 && !manual4)) {
+      toast(`${lv.playerName(sel[active])}さんの点数を入れてください`);
       return;
     }
-    const v = expected() - others.reduce((a, s) => a + value(s), 0);
-    seats[active].neg = v < 0;
-    seats[active].digits = v === 0 ? '0' : String(Math.abs(v));
-    renderAll();
-  }
-  function next() {
-    // 未入力の席を優先して次へ
-    for (let k = 1; k <= 4; k++) {
-      const i = (active + k) % 4;
-      if (value(seats[i]) === null) { active = i; renderAll(); return; }
+    const lastRow = manual4 ? 3 : 2;
+    if (active >= lastRow) {
+      const empty = firstEmptyRow();
+      active = empty >= 0 && empty !== active ? empty : -1;
+    } else {
+      active += 1;
     }
-    active = (active + 1) % 4;
-    renderAll();
-  }
-  function onKey(e) {
-    if (document.querySelector('.sheet-backdrop')) return;
-    if (e.target.closest?.('input, textarea')) return;
-    if (/^[0-9]$/.test(e.key)) press(e.key);
-    else if (e.key === 'Backspace') back();
-    else if (e.key === '-') sign();
-    else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); next(); }
-    else return;
-    e.preventDefault();
-  }
-  document.addEventListener('keydown', onKey);
-
-  // ---- 対局者の選択 ----
-  function openPicker(seatIndex) {
-    active = seatIndex;
-    renderAll();
-    const playedThisRound = new Set(lv.state.games
-      .filter((g) => round && g.round_label === round && g.id !== editId)
-      .flatMap((g) => g.results.map((r) => r.player_id)));
-    const gameCount = new Map();
-    for (const g of lv.state.games) for (const r of g.results) gameCount.set(r.player_id, (gameCount.get(r.player_id) ?? 0) + 1);
-    const q = h('input', { class: 'input', type: 'search', placeholder: '名前で絞り込み（ひらがな可）', autocomplete: 'off' });
-    const onlyNew = h('input', { type: 'checkbox', checked: !!round && playedThisRound.size > 0 });
-    const list = h('div', { class: 'picker-list' });
-    const taken = new Set(seats.map((s, i) => (i !== seatIndex ? s.playerId : null)).filter(Boolean));
-
-    sheet((close) => {
-      const choose = (pid) => {
-        seats[seatIndex].playerId = pid;
-        // 次の空席へ
-        const nextEmpty = seats.findIndex((s) => !s.playerId);
-        close();
-        if (nextEmpty >= 0) setTimeout(() => openPicker(nextEmpty), 60);
-        else {
-          active = seats.findIndex((s) => value(s) === null);
-          if (active < 0) active = 0;
-          renderAll();
-        }
-      };
-      const renderList = () => {
-        const players = lv.state.players.filter((p) => matches(p.name, q.value) && (!onlyNew.checked || !playedThisRound.has(p.id)));
-        mount(list, players.length ? players.map((p) => h('button', {
-          type: 'button',
-          class: (taken.has(p.id) ? 'taken' : '') + (playedThisRound.has(p.id) ? ' dim' : ''),
-          onclick: () => choose(p.id),
-        }, p.name, h('small', null, playedThisRound.has(p.id) ? `${round} 入力済` : `${gameCount.get(p.id) ?? 0}局`)))
-          : h('p', { class: 'muted small', style: { gridColumn: '1 / -1' } }, onlyNew.checked && !q.value ? 'この回戦の未入力者はいません' : '該当する名前がありません'));
-      };
-      q.addEventListener('input', renderList);
-      onlyNew.addEventListener('change', renderList);
-      renderList();
-
-      const addForm = h('form', { class: 'row', style: { marginTop: '14px' }, onsubmit: async (e) => {
-        e.preventDefault();
-        const nm = (q.value || '').trim();
-        if (!nm) { toast('名前を検索欄に入力してから登録してください'); q.focus(); return; }
-        try {
-          await api.addPlayers(lv.tid, lv.code, [nm]);
-          await lv.refresh(true);
-          const p = lv.state.players.find((x) => x.name === nm.replace(/\s+/g, ' '));
-          if (p) choose(p.id);
-        } catch (err) { toastError(err); }
-      } }, h('span', { class: 'grow muted small' }, '名簿にいない人は、検索欄に名前を入れて'), h('button', { class: 'btn small', type: 'submit' }, '新規登録'));
-
-      return h('div', null,
-        h('h2', null, `${seatIndex + 1}人目を選ぶ`),
-        h('div', { class: 'search' }, q),
-        round ? h('label', { class: 'toggle' }, onlyNew, `${round}でまだ入力されていない人だけ`) : null,
-        list,
-        seats[seatIndex].playerId ? h('button', { class: 'btn ghost block', style: { marginTop: '10px' }, onclick: () => { seats[seatIndex].playerId = null; close(); renderAll(); } }, '選択を外す') : null,
-        addForm,
-      );
-    });
+    render();
   }
 
-  // ---- 保存 ----
+  // ---------- 保存 ----------
   async function save() {
-    if (!canSave() || saving) return;
-    const results = seats.map((s) => ({ player_id: s.playerId, score: value(s) }));
+    if (!sumOk() || saving) return;
+    const v = values();
+    const results = sel.map((pid, i) => ({ player_id: pid, score: v[i] }));
     saving = true;
-    renderPreview();
+    render();
     try {
       if (editing) {
         const pass = await ensureAdmin(lv);
@@ -291,24 +341,46 @@ export function InputView(root, lv, query) {
       }
       await api.addGame(lv.tid, lv.code, round, table, results);
       sessions.set(lv.tid, { lastRound: round });
-      const names = seats.map((s) => lv.playerName(s.playerId)).join('・');
-      seats = [emptySeat(), emptySeat(), emptySeat(), emptySeat()];
-      active = 0;
-      table = '';
+      lastSaved = { round, table, results: [...results].sort((a, b) => b.score - a.score) };
+      step = 'done';
       await lv.refresh(true);
-      toast(`登録しました（${names}）`);
-      window.scrollTo({ top: 0 });
     } catch (e) {
       toastError(e);
     } finally {
       saving = false;
-      renderAll();
+      if (root.isConnected) render();
     }
   }
 
-  renderAll();
+  function viewDone() {
+    const s = lastSaved;
+    return [h('div', { class: 'done-box' },
+      h('div', { class: 'done-mark', 'aria-hidden': 'true' }, '✓'),
+      h('h2', null, '登録しました'),
+      h('p', { class: 'muted', style: { margin: 0, fontSize: '18px' } }, [s.round, s.table].filter(Boolean).join(' ')),
+      h('div', { class: 'done-list' }, s.results.map((r, i) => h('div', null,
+        h('span', { class: 'r' }, `${i + 1}着`),
+        h('span', null, lv.playerName(r.player_id)),
+        h('span', { class: 's' + (r.score < 0 ? ' minus' : '') }, fmtScore(r.score))))),
+      h('button', { class: 'btn primary block huge', onclick: resetForNext }, '次の卓を入力する'),
+    )];
+  }
+
+  function resetForNext() {
+    sel = [];
+    scores = [blank(), blank(), blank(), blank()];
+    manual4 = false;
+    active = 0;
+    table = '';
+    showAll = false;
+    round = autoRound();
+    step = 'table';
+    render();
+  }
+
+  render();
   return {
-    update: renderAll,
-    destroy: () => document.removeEventListener('keydown', onKey),
+    update: () => { if (step === 'table' || step === 'players') render(); },
+    destroy: () => { unbind(); root.classList.remove('fit'); },
   };
 }

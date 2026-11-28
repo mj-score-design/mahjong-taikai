@@ -21,6 +21,10 @@ jobs:
           node-version: 22
       - name: Unit tests (point calculation)
         run: npm test
+      - name: QR code decode test
+        run: |
+          pip install -q opencv-python-headless numpy
+          python tests/qr_check.py
       - name: SQL tests (Supabase functions)
         env:
           PGHOST: localhost

@@ -1,26 +1,55 @@
 // メニュー（招待・名簿・ルール・主催者）と、大会作成直後のセットアップ画面
-import { h, add, mount, matches, toast, toastError, confirmSheet, promptSheet, sheet, copyText } from '../ui.js';
+import { h, add, mount, toast, toastError, confirmSheet, promptSheet, sheet, copyText } from '../ui.js';
 import { api } from '../api.js';
 import { sessions } from '../store.js';
 import { go, ensureAdmin } from '../nav.js';
 import { computeStandings, fmtPt, fmtAvgRank, okaPt, umaLabel, fmtScore } from '../calc.js';
 import { rulesForm } from './rules-form.js';
+import { qrSvgPath } from '../qr.js';
 
 export function inviteUrl(lv) {
   return `${location.origin}${location.pathname}#/t/${lv.tid}?k=${encodeURIComponent(lv.code)}`;
 }
 
+function qrEl(text) {
+  const { size, d } = qrSvgPath(text);
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', '招待URLのQRコード');
+  const path = document.createElementNS(NS, 'path');
+  path.setAttribute('d', d);
+  path.setAttribute('fill', '#13231a');
+  svg.appendChild(path);
+  return h('div', { class: 'qr' }, svg);
+}
+
+/** 会場で見せる用：画面いっぱいのQRコード */
+function showQrFull(lv) {
+  const close = () => { el.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const el = h('div', { class: 'qr-full', role: 'dialog', 'aria-modal': 'true', onclick: close },
+    h('h2', null, lv.state.tournament.name),
+    qrEl(inviteUrl(lv)),
+    h('p', { class: 'muted', style: { fontSize: '18px', margin: 0 } }, 'スマホのカメラで読み取ると、入力画面が開きます'),
+    h('button', { class: 'btn', onclick: close }, '閉じる'));
+  document.addEventListener('keydown', onKey);
+  document.body.appendChild(el);
+}
+
 function inviteBox(lv) {
   const url = inviteUrl(lv);
   const name = lv.state.tournament.name;
-  return h('div', { class: 'stack' },
-    h('div', { class: 'invite-url' }, url),
-    h('div', { class: 'row' },
-      navigator.share ? h('button', { class: 'btn primary grow', onclick: () => navigator.share({ title: name, text: `${name}の招待URLです。開くと順位表と入力画面が使えます。`, url }).catch(() => {}) }, '共有する') : null,
+  return h('div', { class: 'invite' },
+    h('button', { type: 'button', style: { border: 0, background: 'none', padding: 0 }, onclick: () => showQrFull(lv), 'aria-label': 'QRコードを大きく表示' }, qrEl(url)),
+    h('button', { class: 'btn primary block', onclick: () => showQrFull(lv) }, 'QRコードを大きく表示'),
+    h('div', { class: 'row', style: { width: '100%' } },
+      navigator.share ? h('button', { class: 'btn grow', onclick: () => navigator.share({ title: name, text: `${name}の入力用URLです。`, url }).catch(() => {}) }, 'LINEなどで送る') : null,
       h('button', { class: 'btn grow', onclick: async () => { if (await copyText(url)) toast('招待URLをコピーしました'); } }, 'URLをコピー')),
-    h('dl', { class: 'kv' },
-      h('dt', null, '大会ID'), h('dd', { class: 'num' }, lv.tid),
-      h('dt', null, '合言葉'), h('dd', { class: 'num' }, lv.code === lv.adminPass ? '（主催者パスフレーズで閲覧中）' : lv.code)),
+    h('div', { class: 'invite-url' }, url),
+    h('p', { class: 'hint', style: { margin: 0, textAlign: 'center' } }, `参加者用の合言葉：${lv.code}　参加者は点数とチップの入力だけができます。`),
   );
 }
 
@@ -83,50 +112,32 @@ function csvOf(lv) {
 export function MenuView(root, lv) {
   const box = h('div');
   add(root, box);
-  let playerQuery = '';
-
   function render() {
     const t = lv.state.tournament;
-    const me = lv.state.players.find((p) => p.id === lv.me);
-    const pq = h('input', { class: 'input', type: 'search', placeholder: '名簿を検索', value: playerQuery, autocomplete: 'off' });
-    const plist = h('div');
-    const renderPlayers = () => {
-      playerQuery = pq.value;
-      const counts = new Map();
-      for (const g of lv.state.games) for (const r of g.results) counts.set(r.player_id, (counts.get(r.player_id) ?? 0) + 1);
-      mount(plist, lv.state.players.filter((p) => matches(p.name, pq.value)).map((p) => h('div', { class: 'player-row' },
-        h('span', { class: 'grow' }, p.name, p.id === lv.me ? h('span', { class: 'muted small' }, '（自分）') : null),
-        h('span', { class: 'muted small num' }, `${counts.get(p.id) ?? 0}局`),
-        lv.isAdmin ? h('button', { class: 'btn small', onclick: () => rename(p) }, '名前変更') : null,
-        lv.isAdmin ? h('button', { class: 'btn small danger', onclick: () => removePlayer(p) }, '削除') : null)));
-    };
-    pq.addEventListener('input', renderPlayers);
-    renderPlayers();
+    const counts = new Map();
+    for (const g of lv.state.games) for (const r of g.results) counts.set(r.player_id, (counts.get(r.player_id) ?? 0) + 1);
+    const plist = lv.state.players.map((p) => h('div', { class: 'player-row' },
+      h('span', { class: 'grow' }, p.name),
+      h('span', { class: 'muted small num' }, `${counts.get(p.id) ?? 0}局`),
+      h('button', { class: 'btn small', onclick: () => rename(p) }, '名前変更'),
+      h('button', { class: 'btn small danger', onclick: () => removePlayer(p) }, '削除')));
 
     mount(box,
-      h('h2', null, 'あなた'),
-      h('div', { class: 'menu-list' },
-        h('a', { href: `#/t/${lv.tid}/who` }, h('span', { class: 'grow' }, me ? me.name : '未選択'), h('span', { class: 'muted small' }, '変更する'))),
-
-      h('h2', null, '参加者を招待'),
+      h('h2', { style: { marginTop: '6px' } }, '参加者を招待'),
       h('div', { class: 'section' }, inviteBox(lv)),
 
       h('h2', null, `参加者名簿（${lv.state.players.length}名）`),
       h('div', { class: 'section' }, bulkAdd(lv)),
-      lv.state.players.length ? h('div', { class: 'section' }, h('div', { class: 'search' }, pq), plist,
-        lv.isAdmin ? null : h('p', { class: 'hint' }, '名前の変更・削除は主催者だけができます。')) : null,
+      lv.state.players.length ? h('div', null, plist) : null,
 
       h('h2', null, 'ルール'),
       h('div', { class: 'section' }, rulesSummary(t.rules)),
 
-      h('h2', null, '主催者'),
-      lv.isAdmin
-        ? h('div', { class: 'menu-list' },
-          h('button', { onclick: openSettings }, h('span', { class: 'grow' }, '大会設定・ルールを変更'), '›'),
-          h('button', { onclick: deleteTournament }, h('span', { class: 'grow', style: { color: 'var(--danger)' } }, '大会を削除')),
-          h('button', { onclick: () => { lv.setAdmin(null); toast('ログアウトしました'); render(); } }, h('span', { class: 'grow' }, '主催者ログアウト')))
-        : h('div', { class: 'menu-list' },
-          h('button', { onclick: async () => { if (await ensureAdmin(lv)) render(); } }, h('span', { class: 'grow' }, '主催者ログイン'), h('span', { class: 'muted small' }, '修正・削除をする'))),
+      h('h2', null, '大会の管理'),
+      h('div', { class: 'menu-list' },
+        h('button', { onclick: openSettings }, h('span', { class: 'grow' }, '大会設定・ルールを変更'), '›'),
+        h('button', { onclick: logout }, h('span', { class: 'grow' }, 'この端末の主催者ログインを解除'), h('span', { class: 'muted small' }, '参加者画面に戻る')),
+        h('button', { onclick: deleteTournament }, h('span', { class: 'grow', style: { color: 'var(--danger)' } }, '大会を削除'))),
 
       h('h2', null, 'そのほか'),
       h('div', { class: 'menu-list' },
@@ -135,6 +146,13 @@ export function MenuView(root, lv) {
         h('button', { onclick: forget }, h('span', { class: 'grow' }, 'この端末から大会を外す'))),
       h('p', { class: 'hint', style: { marginTop: '12px' } }, '外しても大会のデータは消えません。招待URLから再び開けます。'),
     );
+  }
+
+  async function logout() {
+    if (!(await confirmSheet({ title: '主催者ログインを解除しますか？', body: 'この端末は参加者と同じ画面（点数とチップの入力のみ）になります。', ok: '解除する' }))) return;
+    await lv.setAdmin(null);
+    toast('主催者ログインを解除しました');
+    go(`/t/${lv.tid}/input`);
   }
 
   async function rename(p) {
@@ -151,7 +169,6 @@ export function MenuView(root, lv) {
     if (!(await confirmSheet({ title: `${p.name}さんを名簿から削除しますか？`, body: '対局記録がある参加者は削除できません。チップの登録は一緒に消えます。', ok: '削除する', danger: true }))) return;
     try {
       await api.adminDeletePlayer(lv.tid, lv.adminPass, p.id);
-      if (lv.me === p.id) lv.setMe(null);
       await lv.refresh(true);
       toast('削除しました');
     } catch (e) { toastError(e); }
@@ -242,17 +259,17 @@ export function SetupView(root, lv) {
     const ps = lv.state.players;
     mount(listBox, ps.length
       ? h('p', null, h('strong', null, `${ps.length}名`), h('span', { class: 'muted small' }, '　' + ps.slice(0, 40).map((p) => p.name).join('、') + (ps.length > 40 ? '…' : '')))
-      : h('p', { class: 'muted small' }, 'まだ誰も登録されていません。参加者が招待URLから自分で登録することもできます。'));
+      : h('p', { class: 'muted small' }, 'まだ誰も登録されていません。入力画面の「＋ 名簿にない人」からも追加できます。'));
   };
   add(root, 
     h('h2', null, '大会を作成しました'),
     h('p', { class: 'muted' }, '続けて参加者を登録し、招待URLを参加者に送ってください。'),
     h('h2', null, '1. 参加者を登録'),
     h('div', { class: 'section stack' }, bulkAdd(lv), listBox),
-    h('h2', null, '2. 招待URLを送る'),
+    h('h2', null, '2. 参加者に入力画面を配る'),
     h('div', { class: 'section' }, inviteBox(lv)),
-    h('p', { class: 'hint' }, 'LINEのグループなどに貼り付けてください。主催者パスフレーズはURLに含まれません。'),
-    h('a', { class: 'btn primary block', style: { marginTop: '18px' }, href: `#/t/${lv.tid}/rank` }, '順位表へ進む'),
+    h('p', { class: 'hint' }, '会場ではQRコードを見せ、LINEではURLを送ってください。主催者パスフレーズはURLに含まれません。'),
+    h('a', { class: 'btn primary block', style: { marginTop: '18px' }, href: `#/t/${lv.tid}/input` }, 'はじめる'),
   );
   renderList();
   return { update: renderList };

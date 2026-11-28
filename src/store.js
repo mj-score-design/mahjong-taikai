@@ -48,8 +48,10 @@ export class LiveTournament {
 
   get session() { return sessions.get(this.tid) ?? {}; }
   get adminPass() { return this.session.adminPass ?? null; }
-  get isAdmin() { return !!this.adminPass; }
-  get me() { return this.session.me ?? null; }
+  /** 主催者としてログイン中で、サーバーも主催者と認めている */
+  get isAdmin() { return !!this.adminPass && this.state?.role === 'admin'; }
+  /** 読み込みに使う鍵：主催者なら全データが見えるパスフレーズ、参加者は合言葉 */
+  get readCode() { return this.adminPass || this.code; }
 
   subscribe(fn) {
     this.listeners.add(fn);
@@ -58,7 +60,17 @@ export class LiveTournament {
   emit() { for (const fn of this.listeners) fn(this); }
 
   async load() {
-    this.state = await api.getState(this.tid, this.code);
+    try {
+      this.state = await api.getState(this.tid, this.readCode);
+    } catch (e) {
+      // パスフレーズが変更された等で主催者ログインが無効になったら、参加者として読み直す
+      if (e.code === '28P01' && this.adminPass) {
+        sessions.set(this.tid, { adminPass: null });
+        this.state = await api.getState(this.tid, this.code);
+      } else {
+        throw e;
+      }
+    }
     this.version = this.state.tournament.version;
     this.lastSync = Date.now();
     this.error = null;
@@ -70,7 +82,7 @@ export class LiveTournament {
   async refresh(force = false) {
     try {
       if (!force && this.state) {
-        const v = await api.getVersion(this.tid, this.code);
+        const v = await api.getVersion(this.tid, this.readCode);
         this.lastSync = Date.now();
         if (v === this.version) {
           if (this.error) { this.error = null; this.emit(); }
@@ -98,13 +110,9 @@ export class LiveTournament {
     document.removeEventListener('visibilitychange', this.onVis);
   }
 
-  setMe(playerId) {
-    sessions.set(this.tid, { me: playerId });
-    this.emit();
-  }
-  setAdmin(pass) {
+  async setAdmin(pass) {
     sessions.set(this.tid, { adminPass: pass || null });
-    this.emit();
+    await this.load();
   }
 
   playerName(id) {
