@@ -64,7 +64,6 @@ jobs:
         if: steps.chk.outputs.skip != '1'
         env:
           LIVE: '1'
-          CLEANUP_TIDS: k8h8rh3kna
         run: |
           sudo apt-get install -y -qq fonts-noto-cjk >/dev/null
           pip install -q playwright==1.49.1
