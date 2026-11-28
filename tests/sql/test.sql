@@ -45,6 +45,11 @@ begin
   r := public.add_players(tid, '1234', array['山田', '  佐藤  ', '', '鈴木', '田中', '山田', '高橋　太郎', e'山\u200b田']);
   if jsonb_array_length(r->'added') <> 5 then raise exception 'added %', r; end if;
   if jsonb_array_length(r->'skipped') <> 2 then raise exception 'skipped %', r; end if;
+  -- 貼り付けた順番が保たれる（同じ時刻に登録されても名前順にならない）
+  if (select string_agg(x->>'name', ',') from jsonb_array_elements(public.get_state(tid, '1234')->'players') x)
+     <> '山田,佐藤,鈴木,田中,高橋 太郎' then
+    raise exception 'order %', public.get_state(tid, '1234')->'players';
+  end if;
 end $$;
 
 -- 対局登録
