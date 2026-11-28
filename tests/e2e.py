@@ -77,7 +77,7 @@ try:
         ctx = new_ctx()
         page = ctx.new_page()
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.on("console", lambda m: errors.append(m.text) if m.type == "error" and "fonts" not in m.text and "ERR_FAILED" not in m.text else None)
+        page.on("console", lambda m: errors.append(m.text) if m.type == "error" and "fonts" not in m.text and "ERR_FAILED" not in m.text and "ERR_INTERNET_DISCONNECTED" not in m.text else None)
 
         page.goto(BASE)
         page.evaluate("localStorage.clear()")
