@@ -184,8 +184,8 @@ textarea.input { min-height: 160px; line-height: 1.6; }
 .hero { padding: 32px 0 8px; }
 .hero h1 { font-size: 30px; line-height: 1.25; margin: 0 0 8px; }
 .hero p { color: var(--muted); margin: 0; }
-.tile-row { display: flex; gap: 6px; margin-bottom: 16px; }
-.tile-row i { width: 24px; height: 32px; border-radius: 5px; background: var(--tile); border: 1px solid var(--tile-shade); box-shadow: 0 4px 0 var(--tile-back); }
+.tile-row { display: flex; gap: 3px; margin-bottom: 16px; }
+.tile-row svg { display: block; filter: drop-shadow(0 2px 2px rgba(19, 35, 26, .18)); }
 .tour-link {
   display: flex; align-items: center; gap: 10px; padding: 14px 16px; margin: 8px 0;
   border: 1.5px solid var(--line); border-radius: var(--radius-m);

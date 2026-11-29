@@ -3,12 +3,13 @@ import { api, isDemo } from '../api.js';
 import { sessions } from '../store.js';
 import { go } from '../nav.js';
 import { rulesForm } from './rules-form.js';
+import { tileSvg } from '../tiles.js';
 
 export function HomeView(root) {
   const recent = sessions.list().filter((s) => s.code);
   add(root, 
     h('section', { class: 'hero' },
-      h('div', { class: 'tile-row', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')),
+      h('div', { class: 'tile-row', 'aria-hidden': 'true' }, tileSvg('back'), tileSvg('pin5'), tileSvg('pin5red'), tileSvg('back')),
       h('h1', null, '麻雀大会スコア'),
       h('p', null, '半荘ごとの素点を入れるだけで、全員の順位とポイントがその場で更新されます。'),
     ),

@@ -4,7 +4,7 @@ const CACHE = 'mj-shell-v1';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './assets/app.css', './assets/icon.svg',
   './src/main.js', './src/nav.js', './src/ui.js', './src/api.js', './src/errors.js', './src/mock.js',
-  './src/config.js', './src/store.js', './src/calc.js', './src/outbox.js', './src/keypad.js', './src/qr.js',
+  './src/config.js', './src/store.js', './src/calc.js', './src/outbox.js', './src/keypad.js', './src/qr.js', './src/tiles.js',
   './src/views/home.js', './src/views/rank.js', './src/views/input.js', './src/views/chips.js',
   './src/views/history.js', './src/views/menu.js', './src/views/rules-form.js',
 ];
