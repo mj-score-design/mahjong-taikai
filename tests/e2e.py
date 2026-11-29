@@ -116,6 +116,7 @@ try:
 
         # QRコードが招待URLとして読めること
         import cv2
+        page.evaluate("document.querySelectorAll('.toast').forEach((t) => t.remove())")  # 通知がQRに重ならないように
         png = page.locator(".qr").first.screenshot()
         img = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE)
         got, _, _ = cv2.QRCodeDetector().detectAndDecode(img)
