@@ -91,6 +91,16 @@ try:
         page.get_by_role("link", name="大会を作成する").click()
         page.get_by_placeholder("例：第5回 月例麻雀大会").fill(TNAME)
         page.get_by_placeholder("8文字以上").fill(ADMIN)
+        # よく使うルール：初期は 5-10 が選択中。10-30 を押すと選択が移る
+        expect(page.locator(".preset", has_text="5-10")).to_have_attribute("aria-pressed", "true")
+        page.locator(".preset", has_text="10-30").click()
+        expect(page.locator(".preset", has_text="10-30")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator(".preset", has_text="5-10")).to_have_attribute("aria-pressed", "false")
+        expect(page.locator(".uma-grid input").first).to_have_value("30")
+        # 手でウマを変えると、どれにも当てはまらなくなる
+        page.locator(".uma-grid input").first.fill("31")
+        expect(page.locator(".preset[aria-pressed=true]")).to_have_count(0)
+        page.locator(".preset", has_text="10-30").click()
         shot(page, "02_create")
         page.get_by_role("button", name="大会を作成する").click()
         page.wait_for_selector("text=大会を作成しました", timeout=15000)

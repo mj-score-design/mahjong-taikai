@@ -64,6 +64,7 @@ def create_tournament(page, name, players):
     page.goto(BASE + "#/new")
     page.get_by_placeholder("例：第5回 月例麻雀大会").fill(name)
     page.get_by_placeholder("8文字以上").fill(ADMIN)
+    page.locator(".preset", has_text="10-30").click()
     page.get_by_role("button", name="大会を作成する").click()
     page.wait_for_selector("text=大会を作成しました", timeout=15000)
     if players:

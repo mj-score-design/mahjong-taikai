@@ -9,17 +9,15 @@
 export const DEFAULT_RULES = Object.freeze({
   startPoints: 25000,
   returnPoints: 30000,
-  uma: [30, 10, -10, -30],
+  uma: [10, 5, -5, -10],
   oka: true,
   chipPt: 2,
 });
 
 export const RULE_PRESETS = [
-  { label: '25000持ち30000返し・ウマ10-30・オカ有', rules: { startPoints: 25000, returnPoints: 30000, uma: [30, 10, -10, -30], oka: true } },
-  { label: '25000持ち30000返し・ウマ10-20・オカ有', rules: { startPoints: 25000, returnPoints: 30000, uma: [20, 10, -10, -20], oka: true } },
-  { label: '25000持ち25000返し・ウマ10-30・オカ無', rules: { startPoints: 25000, returnPoints: 25000, uma: [30, 10, -10, -30], oka: false } },
-  { label: '25000持ち25000返し・ウマ5-10・オカ無', rules: { startPoints: 25000, returnPoints: 25000, uma: [10, 5, -5, -10], oka: false } },
-  { label: '30000持ち30000返し・ウマ10-30・オカ無', rules: { startPoints: 30000, returnPoints: 30000, uma: [30, 10, -10, -30], oka: false } },
+  { uma: '5-10', sub: '25000 / 30000', rules: { startPoints: 25000, returnPoints: 30000, uma: [10, 5, -5, -10], oka: true } },
+  { uma: '10-20', sub: '25000 / 30000', rules: { startPoints: 25000, returnPoints: 30000, uma: [20, 10, -10, -20], oka: true } },
+  { uma: '10-30', sub: '25000 / 30000', rules: { startPoints: 25000, returnPoints: 30000, uma: [30, 10, -10, -30], oka: true } },
 ];
 
 export function normalizeRules(r = {}) {

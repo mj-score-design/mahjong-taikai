@@ -14,17 +14,30 @@ export function rulesForm(initial = DEFAULT_RULES, { lockStart = false } = {}) {
   const example = h('div', { class: 'example' });
   const err = h('p', { class: 'error-text' });
 
-  const presetChips = h('div', { class: 'chips' }, RULE_PRESETS.map((p) =>
-    h('button', {
-      type: 'button', class: 'chip',
-      onclick: () => {
-        if (!lockStart) start.value = p.rules.startPoints;
-        ret.value = p.rules.returnPoints;
-        p.rules.uma.forEach((u, i) => { uma[i].value = u; });
-        oka.checked = p.rules.oka;
-        refresh();
-      },
-    }, p.label)));
+  // よく使うルール：押すと選択中の見た目になり、変わった欄が一瞬光る
+  const presetButtons = RULE_PRESETS.map((p) => h('button', {
+    type: 'button', class: 'preset', 'aria-pressed': 'false',
+    onclick: (e) => {
+      const before = [start, ret, ...uma].map((el) => el.value);
+      if (!lockStart) start.value = p.rules.startPoints;
+      ret.value = p.rules.returnPoints;
+      p.rules.uma.forEach((u, i) => { uma[i].value = u; });
+      oka.checked = p.rules.oka;
+      [start, ret, ...uma].forEach((el, i) => { if (el.value !== before[i]) flash(el); });
+      flash(e.currentTarget);
+      try { navigator.vibrate?.(12); } catch { /* 振動できない端末 */ }
+      refresh();
+    },
+  }, h('span', { class: 'p-sub' }, 'ウマ'), h('span', { class: 'p-uma' }, p.uma), h('span', { class: 'p-sub' }, p.sub), h('span', { class: 'p-check', 'aria-hidden': 'true' }, '✓')));
+  const presetChips = h('div', { class: 'presets', role: 'group', 'aria-label': 'よく使うルール' }, presetButtons);
+  const flash = (el) => { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); };
+  function markPreset(r) {
+    RULE_PRESETS.forEach((p, i) => {
+      const same = p.rules.startPoints === r.startPoints && p.rules.returnPoints === r.returnPoints
+        && p.rules.oka === r.oka && p.rules.uma.every((u, k) => u === r.uma[k]);
+      presetButtons[i].setAttribute('aria-pressed', String(same));
+    });
+  }
 
   function read() {
     const toNum = (el) => Number(String(el.value).normalize('NFKC').replace(/[,，\s]/g, '').replace(/[−ー–]/g, '-'));
@@ -47,6 +60,7 @@ export function rulesForm(initial = DEFAULT_RULES, { lockStart = false } = {}) {
 
   function refresh() {
     const r = read();
+    markPreset(r);
     const msg = check(r);
     err.textContent = msg ?? '';
     okaInfo.textContent = r.oka ? `オカ ${fmtPt(okaPt(r))}pt（トップが受け取る）` : 'オカなし';
@@ -77,7 +91,7 @@ export function rulesForm(initial = DEFAULT_RULES, { lockStart = false } = {}) {
     h('div', null,
       h('div', { class: 'hint', style: { marginBottom: '4px' } }, 'ウマ（pt）'),
       h('div', { class: 'uma-grid' }, uma.map((u, i) => h('label', { class: 'field' }, h('span', null, `${i + 1}位`), u)))),
-    h('label', { class: 'toggle' }, oka, 'オカあり', okaInfo),
+    h('label', { class: 'toggle' }, oka, h('span', { style: { whiteSpace: 'nowrap', fontWeight: 700 } }, 'オカあり'), okaInfo),
     h('label', { class: 'field' }, h('span', null, 'チップ1枚あたりのpt'), chip),
     err,
     example,
