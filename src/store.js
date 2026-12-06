@@ -63,13 +63,15 @@ export class LiveTournament {
   get cacheKey() { return `mj-cache-${this.tid}`; }
 
   async load() {
+    const usedPass = this.adminPass;
     try {
       this.state = await api.getState(this.tid, this.readCode);
     } catch (e) {
       // パスフレーズが変更された等で主催者ログインが無効になったら、参加者として読み直す
-      if (e.code === '28P01' && this.adminPass) {
-        sessions.set(this.tid, { adminPass: null });
-        this.state = await api.getState(this.tid, this.code);
+      // （この端末自身がパスフレーズを変えた直後なら、新しいパスフレーズで読み直す）
+      if (e.code === '28P01' && usedPass) {
+        if (this.adminPass === usedPass) sessions.set(this.tid, { adminPass: null });
+        this.state = await api.getState(this.tid, this.readCode);
       } else if ((e.code === 'network' || e.code === 'server') && !this.state) {
         // 圏外で開いたときは、前回この端末に保存した内容で動かす（入力は送信待ちに入る）
         let cached = null;
@@ -94,6 +96,7 @@ export class LiveTournament {
   }
 
   async refresh(force = false) {
+    const usedPass = this.adminPass;
     try {
       if (!force && this.state) {
         const v = await api.getVersion(this.tid, this.readCode);
@@ -106,8 +109,9 @@ export class LiveTournament {
       await this.load();
     } catch (e) {
       // 主催者パスフレーズが別の端末で変更された → 参加者として読み直す
-      if (e.code === '28P01' && this.adminPass) {
-        sessions.set(this.tid, { adminPass: null });
+      // ただし、確認中にこの端末でパスフレーズが変わった場合は、ログインを外さない
+      if (e.code === '28P01' && usedPass) {
+        if (this.adminPass === usedPass) sessions.set(this.tid, { adminPass: null });
         try { await this.load(); return; } catch (e2) { e = e2; }
       }
       this.error = e;
