@@ -255,10 +255,17 @@ end $$;
 -- ---------------------------------------------------------------------
 -- 公開関数（RPC）：参加者向け
 -- ---------------------------------------------------------------------
+-- 停止防止の定期アクセス用：読み取りだけでなく書き込みも行い、確実に「利用あり」と記録されるようにする
+create table if not exists private.heartbeat (id int primary key, beat_at timestamptz not null, beats bigint not null default 0);
+
+drop function if exists public.ping();
 create or replace function public.ping() returns int
-language sql stable security definer set search_path = '' as $$
-  select count(*)::int from public.tournaments;
-$$;
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  insert into private.heartbeat (id, beat_at, beats) values (1, now(), 1)
+  on conflict (id) do update set beat_at = now(), beats = private.heartbeat.beats + 1;
+  return (select count(*)::int from public.tournaments);
+end $$;
 
 create or replace function public.create_tournament(
   p_name text, p_held_on date, p_rules jsonb, p_admin_pass text, p_code text

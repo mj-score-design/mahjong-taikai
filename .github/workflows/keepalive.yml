@@ -1,9 +1,10 @@
 # Supabase の無料プロジェクトは1週間アクセスがないと一時停止するため、
-# 3日ごとにデータベースへ軽いアクセスをして停止を防ぐ
+# 毎日データベースにアクセス（読み取り＋小さな書き込み）して停止を防ぐ
 name: Keep Supabase awake
 on:
   schedule:
-    - cron: '17 3 */3 * *'
+    - cron: '17 3 * * *'
+    - cron: '47 15 * * *'
   workflow_dispatch:
 jobs:
   ping:
@@ -15,5 +16,11 @@ jobs:
           URL=$(sed -n "s/^export const SUPABASE_URL = '\(.*\)';/\1/p" src/config.js)
           KEY=$(sed -n "s/^export const SUPABASE_KEY = '\(.*\)';/\1/p" src/config.js)
           if [ -z "$URL" ]; then echo "Supabase not configured yet; skipping"; exit 0; fi
-          curl -fsS -X POST "$URL/rest/v1/rpc/ping" -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}'
+          for i in 1 2 3; do
+            curl -fsS -X POST "$URL/rest/v1/rpc/ping" -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}' && break
+            sleep 20
+          done
+          echo
+          # 通常の読み込みと同じ経路も通しておく（存在しない大会の読み込み＝エラーが返るのが正常）
+          curl -sS -X POST "$URL/rest/v1/rpc/get_version" -H "apikey: $KEY" -H "Content-Type: application/json" -d '{"p_tid":"keepalive","p_code":"x"}'
           echo
