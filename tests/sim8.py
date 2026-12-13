@@ -172,7 +172,7 @@ with sync_playwright() as p:
             for _, pg in (A, Bp):
                 pg.goto(f"{BASE}#/t/{tid}/input")
                 pg.wait_for_selector(".cell.table")
-                expect(pg.locator(".round-pick .label")).to_contain_text(f"第{r}回戦")
+                expect(pg.locator(".round-pick .label")).to_contain_text(f"第{r}回戦", timeout=12000)  # 自動更新（6秒ごと）を待つ
 
             if r == 2:
                 # B卓の人が間違えて入力済みのA卓…ではなく、先にA卓が入った後でA卓を押してしまう
