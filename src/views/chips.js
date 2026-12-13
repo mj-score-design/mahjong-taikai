@@ -172,7 +172,7 @@ export function ChipsView(root, lv) {
         h('div', { class: 'box ' + (!totalKnown ? '' : total === 0 ? 'ok' : 'ng') },
           h('span', null, totalKnown ? (entries.length ? '合計' : '合計（0でOK）') : '今回の合計'),
           h('b', null, (total > 0 ? '+' : total < 0 ? '−' : '') + Math.abs(total) + '枚')),
-        entries.length
+        entries.length && active
           ? h('button', { class: 'btn primary', disabled: saving, onclick: save }, `${entries.length}人分を登録`)
           : h('div', { class: 'box' }, h('span', null, '登録済み'), h('b', null, `${done}/${n}`)),
       ),

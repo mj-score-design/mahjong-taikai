@@ -32,6 +32,7 @@ export function InputView(root, lv, query) {
   let manual4 = false;
   let active = 0;
   let showAll = false;
+  let roundManual = false; // 回戦を自分で切り替えたら、自動では動かさない
   let saving = false;
   let lastSaved = null;
   let doneShown = false; // 完了マークの動きは最初の1回だけ
@@ -134,10 +135,15 @@ export function InputView(root, lv, query) {
   function viewTable() {
     const list = roundList();
     const ri = list.indexOf(round);
-    const entered = new Set(gamesIn(round).map((g) => g.table_label));
+    let entered = new Set(gamesIn(round).map((g) => g.table_label));
     const tables = tableNames();
     const done = tables.filter((t) => entered.has(t)).length;
     const pick = async (t) => {
+      // 押した瞬間に最新を確認（ほかの端末が今まさに入力した卓かもしれない）。圏外なら手元の情報で進む
+      if (!entered.has(t)) {
+        await Promise.race([lv.refresh(), new Promise((r) => setTimeout(r, 1500))]);
+        entered = new Set(gamesIn(round).map((g) => g.table_label));
+      }
       if (entered.has(t) && !(await confirmSheet({
         title: `${round} ${t}は入力済みです`,
         body: '同じ対局を2回登録しないよう注意してください。別の半荘として入力しますか？',
@@ -155,9 +161,9 @@ export function InputView(root, lv, query) {
       notices(),
       h('div', { class: 'q' }, 'どの卓の結果ですか？'),
       h('div', { class: 'round-pick' },
-        h('button', { class: 'arrow', type: 'button', 'aria-label': '前の回戦', disabled: ri <= 0, onclick: () => { round = list[ri - 1]; render(); } }, '‹'),
+        h('button', { class: 'arrow', type: 'button', 'aria-label': '前の回戦', disabled: ri <= 0, onclick: () => { round = list[ri - 1]; roundManual = true; render(); } }, '‹'),
         h('div', { class: 'label' }, round, h('small', null, `${done} / ${tables.length}卓 入力済み`)),
-        h('button', { class: 'arrow', type: 'button', 'aria-label': '次の回戦', disabled: ri >= list.length - 1, onclick: () => { round = list[ri + 1]; render(); } }, '›')),
+        h('button', { class: 'arrow', type: 'button', 'aria-label': '次の回戦', disabled: ri >= list.length - 1, onclick: () => { round = list[ri + 1]; roundManual = true; render(); } }, '›')),
       h('div', { class: 'grid ' + (tables.length <= 4 ? 'c2' : 'c3') },
         tables.map((t) => h('button', {
           type: 'button', class: 'cell table' + (entered.has(t) ? ' entered' : ''), onclick: () => pick(t),
@@ -445,6 +451,7 @@ export function InputView(root, lv, query) {
     table = '';
     showAll = false;
     round = autoRound();
+    roundManual = false;
     step = 'table';
     render();
   }
@@ -459,7 +466,11 @@ export function InputView(root, lv, query) {
 
   render();
   return {
-    update: () => { if (step === 'table' || step === 'players' || step === 'done') render(); },
+    update: () => {
+      // 卓を選ぶ画面では、ほかの端末の入力で回戦が埋まったら次の回戦へ自動で進む
+      if (step === 'table' && !editing && !roundManual) round = autoRound();
+      if (step === 'table' || step === 'players' || step === 'done') render();
+    },
     destroy: () => { unbind(); clearInterval(tick); root.classList.remove('fit'); },
   };
 }
