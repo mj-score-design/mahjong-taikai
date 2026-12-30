@@ -1,0 +1,11 @@
+table tournaments -> {"code":"42501","details":null,"hint":"Grant the required privileges to the current role with: GRANT SELECT ON public.tournaments TO anon;","message":"permission denied for table tournaments"}
+table players -> {"code":"42501","details":null,"hint":"Grant the required privileges to the current role with: GRANT SELECT ON public.players TO anon;","message":"permission denied for table players"}
+table games -> {"code":"42501","details":null,"hint":"Grant the required privileges to the current role with: GRANT SELECT ON public.games TO anon;","message":"permission denied for table games"}
+table game_results -> {"code":"42501","details":null,"hint":"Grant the required privileges to the current role with: GRANT SELECT ON public.game_results TO anon;","message":"permission denied for table game_results"}
+table chips -> {"code":"42501","details":null,"hint":"Grant the required privileges to the current role with: GRANT SELECT ON public.chips TO anon;","message":"permission denied for table chips"}
+insert tournaments -> 401
+insert players -> 401
+private rpc check_code -> 404
+private rpc save_results -> 404
+private rpc random_id -> 404
+graphql -> {"errors": [{"message": "pg_graphql extension is not enabled."}]}
