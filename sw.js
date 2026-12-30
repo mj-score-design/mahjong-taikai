@@ -1,12 +1,12 @@
 // 圏外でもアプリの画面を開けるようにする（データの読み書きは対象外。入力は送信待ちキューが担当）
 // 方針：まずネットから最新を取り、取れなければ端末に保存した画面を使う。
-const CACHE = 'mj-shell-v1';
+const CACHE = 'mj-shell-v2';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './assets/app.css', './assets/icon.svg',
   './src/main.js', './src/nav.js', './src/ui.js', './src/api.js', './src/errors.js', './src/mock.js',
   './src/config.js', './src/store.js', './src/calc.js', './src/outbox.js', './src/keypad.js', './src/qr.js', './src/tiles.js',
   './src/views/home.js', './src/views/rank.js', './src/views/input.js', './src/views/chips.js',
-  './src/views/history.js', './src/views/menu.js', './src/views/rules-form.js',
+  './src/views/history.js', './src/views/menu.js', './src/views/rules-form.js', './src/views/settle.js',
 ];
 
 self.addEventListener('install', (e) => {

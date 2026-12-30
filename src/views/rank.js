@@ -15,7 +15,8 @@ export function RankView(root, lv) {
   const sortBox = h('div', { class: 'sortbar', role: 'group', 'aria-label': '並べ替え' });
   const listBox = h('div');
   const updated = h('p', { class: 'updated' });
-  add(root, sortBox, listBox,
+  const settleBtn = h('a', { class: 'btn block settle-go', href: `#/t/${lv.tid}/settle` }, '精算する（レート・場代）');
+  add(root, settleBtn, sortBox, listBox,
     h('p', { class: 'hint' }, '合計pt＝素点ウマオカ（素点・ウマ・オカ）＋チップ換算pt。名前をタップすると対局の一覧が出ます。'),
     updated);
   let standings = [];
@@ -28,8 +29,10 @@ export function RankView(root, lv) {
     if (!standings.length) {
       mount(listBox, h('div', { class: 'empty' }, h('p', null, 'まだ参加者が登録されていません。'),
         h('a', { class: 'btn primary', href: `#/t/${lv.tid}/menu` }, '参加者を登録する')));
+      settleBtn.hidden = true;
       return;
     }
+    settleBtn.hidden = !standings.some((s) => s.games > 0);
     const rows = [...standings].sort((a, b) => {
       const va = a[sort.key], vb = b[sort.key];
       if (va === null) return 1;

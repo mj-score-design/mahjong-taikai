@@ -10,6 +10,7 @@ import { InputView } from './views/input.js';
 import { ChipsView } from './views/chips.js';
 import { HistoryView } from './views/history.js';
 import { MenuView, SetupView } from './views/menu.js';
+import { SettleView } from './views/settle.js';
 
 const app = document.getElementById('app');
 let live = null;
@@ -126,7 +127,7 @@ async function renderTournament(tid, sub, query) {
     history.replaceState(null, '', `#/t/${tid}/input`);
     sub = 'input';
   }
-  const views = { rank: RankView, input: InputView, chips: ChipsView, history: HistoryView, menu: MenuView, setup: SetupView };
+  const views = { rank: RankView, input: InputView, chips: ChipsView, history: HistoryView, menu: MenuView, setup: SetupView, settle: SettleView };
   const View = views[sub] ?? InputView;
   const key = `t:${tid}:${sub}:${admin}:${query.toString()}`;
   if (current?.key === key) return;
@@ -137,7 +138,7 @@ async function renderTournament(tid, sub, query) {
   const main = h('main');
   const showTabs = sub !== 'setup';
   if (!showTabs) main.classList.add('no-tabs');
-  mount(app, bar, main, showTabs ? tabbar(tid, sub, admin) : null);
+  mount(app, bar, main, showTabs ? tabbar(tid, sub === 'settle' ? 'rank' : sub, admin) : null);
   const view = View(main, lv, query);
   const unsub = lv.subscribe(() => {
     // 開いている間に大会が削除された・合言葉が変わった

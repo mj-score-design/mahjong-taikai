@@ -158,3 +158,38 @@ export function umaLabel(uma) {
   if (a === -d && b === -c) return `${b}-${a}`;
   return uma.map((x) => (x > 0 ? '+' + x : String(x))).join(' / ');
 }
+
+/** 精算レート（1pt＝1000点あたりの円） */
+export const SETTLE_RATES = [
+  { key: '1', label: '点1', yen: 10 },
+  { key: '3', label: '点3', yen: 30 },
+  { key: '5', label: '点5', yen: 50 },
+  { key: '10', label: '点10', yen: 100 },
+];
+
+/**
+ * 精算：合計pt（チップ込み）×レート − 場代の頭割り。
+ * 対象は1局以上打った人かチップを入力した人。場代の頭割りは1円未満を切り上げ、
+ * 集めすぎた分は surplus として返す。
+ */
+export function computeSettlement(standings, { yenPerPt, venueFee = 0 }) {
+  const members = standings.filter((s) => s.games > 0 || s.hasChip);
+  const n = members.length;
+  const fee = Math.max(0, Math.floor(Number(venueFee) || 0));
+  const feeEach = n ? Math.ceil(fee / n) : 0;
+  const rows = members.map((s) => {
+    const win = Math.round(s.total * 10) * yenPerPt / 10; // total は 0.1pt 単位
+    const winYen = Math.round(win);
+    return { playerId: s.playerId, name: s.name, rank: s.rank, total: s.total, winYen, feeYen: feeEach, netYen: winYen - feeEach };
+  });
+  const sumWin = rows.reduce((a, r) => a + r.winYen, 0);
+  return { rows, count: n, fee, feeEach, surplus: feeEach * n - fee, sumWin, sumNet: rows.reduce((a, r) => a + r.netYen, 0) };
+}
+
+/** 円表示（+1,230円 / -500円 / 0円） */
+export function fmtYen(v, { sign = true } = {}) {
+  const s = Math.abs(v).toLocaleString('ja-JP') + '円';
+  if (v > 0) return (sign ? '+' : '') + s;
+  if (v < 0) return '-' + s;
+  return s;
+}

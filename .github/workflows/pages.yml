@@ -74,7 +74,9 @@ jobs:
           r2=${PIPESTATUS[0]}
           BASE="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" python tests/sim8.py shots/sim8 2>&1 | tee shots/sim8-result.txt
           r3=${PIPESTATUS[0]}
-          exit $(( r1 || r2 || r3 ))
+          BASE="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/" python tests/e2e_settle.py shots/settle 2>&1 | tee shots/settle-result.txt
+          r4=${PIPESTATUS[0]}
+          exit $(( r1 || r2 || r3 || r4 ))
       - name: Security probe against the live database
         if: always() && steps.chk.outputs.skip != '1'
         run: |

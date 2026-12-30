@@ -110,3 +110,30 @@ test('表示フォーマット', () => {
   assert.equal(umaLabel([30, 10, -10, -30]), '10-30');
   assert.equal(umaLabel([20, 5, -5, -20]), '5-20');
 });
+
+test('精算：合計pt×レート−場代の頭割り（端数は切り上げ）', async () => {
+  const { computeSettlement, fmtYen } = await import('../src/calc.js');
+  const st = [
+    { playerId: 'a', name: 'A', rank: 1, total: 39.5, games: 4, hasChip: true },
+    { playerId: 'b', name: 'B', rank: 2, total: 0.3, games: 4, hasChip: true },
+    { playerId: 'c', name: 'C', rank: 3, total: -14.6, games: 4, hasChip: true },
+    { playerId: 'd', name: 'D', rank: 4, total: -25.2, games: 4, hasChip: true },
+    { playerId: 'e', name: '未参加', rank: 5, total: 0, games: 0, hasChip: false },
+  ];
+  const s = computeSettlement(st, { yenPerPt: 50, venueFee: 10000 });
+  assert.equal(s.count, 4);
+  assert.equal(s.feeEach, 2500);
+  assert.equal(s.surplus, 0);
+  assert.deepEqual(s.rows.map((r) => r.winYen), [1975, 15, -730, -1260]);
+  assert.deepEqual(s.rows.map((r) => r.netYen), [-525, -2485, -3230, -3760]);
+  assert.equal(s.sumWin, 0);
+  const s3 = computeSettlement(st, { yenPerPt: 30, venueFee: 1000 });
+  assert.equal(s3.feeEach, 250);
+  assert.deepEqual(s3.rows.map((r) => r.winYen), [1185, 9, -438, -756]);
+  const odd = computeSettlement(st.slice(0, 3), { yenPerPt: 10, venueFee: 1000 });
+  assert.equal(odd.feeEach, 334);
+  assert.equal(odd.surplus, 2);
+  assert.equal(fmtYen(1975), '+1,975円');
+  assert.equal(fmtYen(-730), '-730円');
+  assert.equal(fmtYen(0), '0円');
+});

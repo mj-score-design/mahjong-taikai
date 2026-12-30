@@ -461,3 +461,35 @@ textarea.input { min-height: 160px; line-height: 1.6; }
 .preset.flash { animation: press .35s ease-out; }
 @keyframes press { 0% { transform: scale(.94); } 60% { transform: scale(1.03); } 100% { transform: scale(1); } }
 @media (prefers-reduced-motion: reduce) { .flash, .preset.flash { animation: none; } }
+
+/* 精算 */
+.settle-go { margin-bottom: 12px; min-height: 48px; }
+.back-link { display: inline-block; color: var(--green-deep); font-weight: 700; text-decoration: none; padding: 6px 0 10px; }
+.settle-h { font-size: 15px; margin: 0 0 6px; }
+.settle-rates { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+.settle-rate { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 60px; border-radius: var(--radius-s); border: 2px solid var(--line); background: #fff; color: var(--ink); font: inherit; cursor: pointer; }
+.settle-rate b { font-size: 19px; }
+.settle-rate small { font-size: 12px; color: var(--muted); }
+.settle-rate[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: #fff; box-shadow: 0 3px 0 var(--green-deep); }
+.settle-rate[aria-pressed="true"] small { color: #e6f4ec; }
+.settle-fee { display: flex; align-items: center; gap: 8px; }
+.settle-fee .input { flex: 1; font-size: 22px; text-align: right; }
+.settle-fee .unit { font-weight: 700; }
+.settle-feenote { margin: 6px 0 12px; min-height: 1.4em; }
+.settle-pick { text-align: center; color: var(--muted); padding: 24px 0; font-weight: 700; }
+.settle-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+.settle-sum div { background: var(--surface); border-radius: var(--radius-s); padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.settle-sum small { font-size: 12px; color: var(--muted); font-weight: 700; }
+.settle-sum b { font-family: var(--num); font-size: 18px; white-space: nowrap; }
+.settle-list { border: 1px solid var(--line); border-radius: var(--radius-s); overflow: hidden; margin-bottom: 10px; }
+.strow { display: grid; grid-template-columns: 1.6em minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--line); }
+.strow:first-child { border-top: none; }
+.strow .rk { font-family: var(--num); font-size: 18px; font-weight: 700; color: var(--muted); text-align: center; }
+.strow .nm { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.strow .nm b { font-size: 17px; overflow-wrap: anywhere; }
+.strow .nm small { font-size: 13px; color: var(--muted); font-family: var(--num); }
+.strow .nm small .fee { display: block; }
+.strow .net { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
+.strow .net small { font-size: 12px; font-weight: 700; }
+.strow .net b { font-size: 22px; font-weight: 800; white-space: nowrap; }
+.settle-go[hidden] { display: none; }
